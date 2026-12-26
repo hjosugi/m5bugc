@@ -8,17 +8,19 @@ inline const char *name(Cmd c) {
   return list[static_cast<uint8_t>(c)];
 }
 constexpr uint32_t Timeout = 200, Pulse = 250, Period = 50;
-constexpr int8_t Speed = 40;
+constexpr int8_t AutoPower = 40, DefaultPower = 40, MidPower = 50, HighPower = 75;
+static_assert(0 < DefaultPower && DefaultPower < MidPower && MidPower < HighPower && HighPower <= 100);
 struct Motors { int8_t v[4]; };
-inline Motors mix(Cmd c) {
-  constexpr auto s = Speed;
+inline Motors mix(Cmd c, int8_t s) {
+  if (s < 0 || s > 100) return {{0,0,0,0}};
+  const int8_t r = -s;
   switch (c) {
-    case Cmd::Forward: return {{s,-s,s,-s}};
-    case Cmd::Back:    return {{-s,s,-s,s}};
-    case Cmd::Left:    return {{-s,-s,s,s}};
-    case Cmd::Right:   return {{s,s,-s,-s}};
+    case Cmd::Forward: return {{s,r,s,r}};
+    case Cmd::Back:    return {{r,s,r,s}};
+    case Cmd::Left:    return {{r,r,s,s}};
+    case Cmd::Right:   return {{s,s,r,r}};
     case Cmd::SpinA:   return {{s,s,s,s}};
-    case Cmd::SpinB:   return {{-s,-s,-s,-s}};
+    case Cmd::SpinB:   return {{r,r,r,r}};
     default:           return {{0,0,0,0}};
   }
 }
@@ -46,6 +48,7 @@ struct Feedback {
 static_assert(sizeof(Feedback) == 16, "Feedback length");
 class Drive {
   uint32_t session = 0, number = 0, heard = 0, start = 0;
+  int8_t remotePower = DefaultPower;
   bool seen = false, needsIdle = false;
   Cmd request = Cmd::Idle;
  public:
@@ -53,8 +56,16 @@ class Drive {
   Cmd output = Cmd::Idle;
   bool fresh(uint32_t now) const { return seen && now - heard < Timeout; }
   bool ready(uint32_t now) const { return fresh(now) && request == Cmd::Idle; }
+  int8_t power() const { return mode == Mode::Auto ? AutoPower : remotePower; }
+  void cyclePower(uint32_t now) {
+    // A short press only changes the next step, never an active motor output.
+    if (mode != Mode::Remote || !ready(now) || output != Cmd::Idle) return;
+    remotePower = remotePower == DefaultPower ? MidPower :
+                  remotePower == MidPower ? HighPower : DefaultPower;
+  }
   void lock() {
     mode = Mode::Locked;
+    remotePower = DefaultPower;
     output = Cmd::Idle;
     needsIdle = false;
     request = Cmd::Stop;

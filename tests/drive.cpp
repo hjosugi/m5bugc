@@ -70,7 +70,60 @@ void testStopGate() {
   assert(gate.latched && !gate.confirmed);
 }
 
+void testPower() {
+  Drive d;
+  d.input(pkt(1,Cmd::Idle),0,0);
+  d.cyclePower(1);
+  assert(d.power()==40 && d.mode==Mode::Locked);
+  d.arm(false,2);
+  for (int level : {50,75,40,50,75}) {
+    d.cyclePower(3);
+    assert(d.power()==level && d.output==Cmd::Idle);
+  }
+  d.input(pkt(2,Cmd::Forward),10,10);
+  d.cyclePower(11);
+  assert(d.power()==75 && d.output==Cmd::Forward);
+  for (uint32_t n=3; n<=7; ++n) {
+    uint32_t now=10+(n-2)*Period;
+    d.input(pkt(n,Cmd::Forward),now,now);
+  }
+  d.cyclePower(261);  // Released by timeout, but the joystick is still held.
+  assert(d.power()==75 && d.output==Cmd::Idle);
+  d.input(pkt(8,Cmd::Idle),310,310);
+  d.cyclePower(510);
+  assert(d.power()==75);
+  d.tick(510);
+  assert(d.power()==40 && d.mode==Mode::Locked);
+  d.input(pkt(9,Cmd::Idle),520,520);
+  d.arm(false,521);
+  d.cyclePower(522);
+  d.input(pkt(10,Cmd::Stop),530,530);
+  assert(d.power()==40 && d.mode==Mode::Locked);
+  d.input(pkt(11,Cmd::Idle),540,540);
+  d.arm(true,541);
+  d.cyclePower(542);
+  assert(d.power()==40 && d.output==Cmd::Forward);
+  d.tick(791);
+  assert(d.power()==40 && d.output==Cmd::Idle);
+  d.tick(1141);
+  assert(d.power()==40 && d.output==Cmd::SpinA);
+  d.lock();
+  assert(d.power()==40 && d.output==Cmd::Idle);
+  constexpr int signs[][4] = {
+    {0,0,0,0}, {1,-1,1,-1}, {-1,1,-1,1}, {-1,-1,1,1},
+    {1,1,-1,-1}, {1,1,1,1}, {-1,-1,-1,-1}, {0,0,0,0}
+  };
+  for (int level : {-1,0,40,50,75,95,100,101}) {
+    for (uint8_t n=0; n<=7; ++n) {
+      auto m=mix(static_cast<Cmd>(n),level);
+      const int expected = level<0 || level>100 ? 0 : level;
+      for (int i=0; i<4; ++i) assert(m.v[i]==signs[n][i]*expected);
+    }
+  }
+}
+
 int main() {
+  testPower();
   testStopGate();
   Guide guide;
   assert(!guide.offer(10,2));
@@ -159,9 +212,5 @@ int main() {
   assert(axis(0, 0)==Cmd::Idle && axis(899,-899)==Cmd::Idle);
   assert(axis(-2000,300)==Cmd::Right && axis(2500,0)==Cmd::Left);
   assert(axis(-10,-2000)==Cmd::Back && axis(0,1200)==Cmd::Forward);
-  for (uint8_t n=0; n<=7; ++n) {
-    auto m=mix(static_cast<Cmd>(n));
-    for (auto v:m.v) assert((n==0 || n==7) ? v==0 : (v==Speed || v==-Speed));
-  }
-  std::puts("OK: arming, packet age/order, radio loss, timeout, release, stop, sender reboot, auto, wrap, inputs, outputs");
+  std::puts("OK: arming, packet age/order, radio loss, timeout, release, stop, sender reboot, auto, wrap, inputs, motor directions and power");
 }

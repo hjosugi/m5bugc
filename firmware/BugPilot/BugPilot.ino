@@ -30,9 +30,9 @@ char line[20];
 size_t used = 0;
 
 void report(uint32_t now) {
-  Serial.printf("BUG version=Pilot1 board=%s online=%d motors=%d radio=%d link=%d neutral=%d armed=%d moving=%d output=%s input=%s rx=%lu base_mv=%d\n",
+  Serial.printf("BUG version=Pilot1 board=%s online=%d motors=%d radio=%d link=%d neutral=%d armed=%d moving=%d output=%s input=%s rx=%lu base_mv=%d power=%d\n",
       Model,online,MotorEnable,linked,drive.fresh(now),drive.ready(now),drive.mode!=Mode::Locked,
-      MotorEnable && applied!=Cmd::Idle && applied!=Cmd::Stop,name(drive.output),name(incoming),(unsigned long)packets,baseMv);
+      MotorEnable && applied!=Cmd::Idle && applied!=Cmd::Stop,name(drive.output),name(incoming),(unsigned long)packets,baseMv,drive.power());
 }
 
 void usb(uint32_t now) {
@@ -69,7 +69,7 @@ void receivePacket(const esp_now_recv_info_t *info, const uint8_t *bytes, int si
 
 bool writeDrive(Cmd cmd) {
   if (!MotorEnable) return true;
-  const Motors out = mix(cmd);
+  const Motors out = mix(cmd,drive.power());
   return M5.Ex_I2C.writeRegister(Base,0x00,reinterpret_cast<const uint8_t*>(out.v),4,BusHz);
 }
 
@@ -137,6 +137,7 @@ void displayState(uint32_t now) {
       !autoSelected && !rx ? "NO PAD" : "LOCKED";
   const char *hint = !online ? "台座の電源と接続を確認" :
       stop ? "スティックとキーを離す" :
+      drive.mode == Mode::Remote && drive.ready(now) ? "A で出力変更  B で停止" :
       !locked ? "側面の B で停止" :
       !autoSelected && !rx ? "Cardputer を確認" :
       rx && !drive.ready(now) ? "スティックを中央に戻す" :
@@ -159,6 +160,10 @@ void displayState(uint32_t now) {
   lcd.setCursor(7,36);
   lcd.print(headline);
   lcd.setTextColor(TFT_WHITE,TFT_BLACK);
+  if (drive.mode == Mode::Remote) {
+    lcd.setCursor(175,36);
+    lcd.printf("P%d",drive.power());
+  }
   lcd.setTextSize(2);
   lcd.setCursor(7,71);
   lcd.printf("%s  %s",autoSelected ? "Auto" : "Remote",
@@ -216,6 +221,8 @@ void loop() {
     buttonsReady = false;
   } else if (!buttonsReady) {
     buttonsReady = M5.BtnA.isReleased();
+  } else if (drive.mode == Mode::Remote) {
+    if (M5.BtnA.wasClicked()) drive.cyclePower(now);
   } else if (drive.mode == Mode::Locked && (online || !MotorEnable)) {
     if (M5.BtnA.wasClicked()) autoSelected = !autoSelected;
     if (M5.BtnA.wasHold()) {
