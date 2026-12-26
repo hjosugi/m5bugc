@@ -15,7 +15,7 @@ case "${1:-}" in
   setup)
     arduino-cli core update-index
     arduino-cli core install "m5stack:esp32@$M5_CORE_VERSION"
-    arduino-cli lib install --no-deps "M5GFX@$M5GFX_VERSION" "M5Unified@$M5UNIFIED_VERSION"
+    arduino-cli lib install --no-deps "M5GFX@$M5GFX_VERSION" "M5Unified@$M5UNIFIED_VERSION" "M5Cardputer@$M5CARDPUTER_VERSION"
     ;;
   build)
     # StickC と StickC Plus は同じ SoC と Flash 容量。画面の違いは M5Unified が起動時に見分ける。

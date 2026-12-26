@@ -58,3 +58,51 @@ tasks:
     desc: モーターを止める
     cmds:
       - ./scripts/stick.py send stop --seconds 1
+
+  radio:build:
+    desc: Cardputer ADV と StickC Plus のモーター無効版をビルド
+    cmds:
+      - ./scripts/radio-build.sh preview
+
+  pilot:build:
+    desc: 実走用 StickC Plus をビルド（起動時はロック）
+    cmds:
+      - ./scripts/radio-build.sh motors
+
+  pad:install:run:
+    desc: "実行: 登録済み Cardputer ADV の nemo32 を ControlPad に更新"
+    cmds:
+      - ./scripts/card-install.sh --allow-flash
+
+  pilot:preview:run:
+    desc: "実行: Stick の確認版を書き込み、状態を確認（モーター出力なし）"
+    cmds:
+      - ./scripts/stick.py pilot preview --allow-flash
+      - ./scripts/stick.py send status scan status --seconds 2
+
+  pilot:install:run:
+    desc: "実行: Stick の実走版を書き込み、ロック状態を確認"
+    cmds:
+      - ./scripts/stick.py pilot motors --allow-flash
+      - ./scripts/stick.py send stop status --seconds 2
+
+  guide:setup:
+    desc: 誘導用の Python 環境と専用の Hermes 設定を作る
+    cmds:
+      - ./scripts/guide-setup.sh
+
+  guide:check:
+    desc: 見本画像と通信の試験（実機には触れない）
+    cmds:
+      - .local/guide-venv/bin/python -m unittest discover -s guide
+      - .local/guide-venv/bin/python guide/verify.py --tags --mcp
+
+  guide:usb:
+    desc: CoreS3 と Cardputer を登録情報で選びローカル接続（カメラなしでは移動不可）
+    cmds:
+      - .local/guide-venv/bin/python guide/bridge.py --core {{.CLI_ARGS}}
+
+  pilot:setup:run:
+    desc: "実行: 登録済み Stick を最大3分待ち、確認版での受信後に実走版へ更新"
+    cmds:
+      - ./scripts/stick.py commission --wait 180 --allow-flash

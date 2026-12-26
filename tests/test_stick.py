@@ -1,4 +1,6 @@
+import argparse
 import hashlib
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -63,11 +65,37 @@ class BackupTest(unittest.TestCase):
             stick.latest_backup(Path(name))
 
 
+class CommissionTest(unittest.TestCase):
+    def run_setup(self, state):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            for mode in ("preview", "motors"):
+                path = root / ".local" / mode / "BugPilot/build/BugPilot.ino.bin"
+                path.parent.mkdir(parents=True)
+                path.touch()
+            self.writes = []
+            with (patch.object(stick, "ROOT", root), patch.object(stick, "latest_backup"), patch("builtins.print"),
+                  patch.object(stick, "current_port"), patch.object(stick.time, "sleep"),
+                  patch.object(stick, "locked_status", side_effect=["checker", state,
+                      "online=1 motors=1 radio=1 link=1 armed=0 moving=0"]),
+                  patch.object(stick, "pilot", side_effect=lambda arg: self.writes.append(arg.mode))):
+                stick.commission(argparse.Namespace(wait=0))
+
+    def test_requires_radio_before_motor_firmware(self):
+        with self.assertRaises(stick.StickError):
+            self.run_setup("online=1 motors=0 radio=1 link=0")
+        self.assertEqual(self.writes, ["preview"])
+
+    def test_installs_in_order(self):
+        self.run_setup("online=1 motors=0 radio=1 link=1")
+        self.assertEqual(self.writes, ["preview", "motors"])
+
+
 class PermissionTest(unittest.TestCase):
     def test_flash_and_restore_need_explicit_flag(self):
-        for command in ("flash", "restore"):
+        for command in (["flash"], ["restore"], ["pilot", "preview"], ["commission"]):
             result = subprocess.run(
-                [sys.executable, str(ROOT / "scripts/stick.py"), command], capture_output=True, text=True, check=False
+                [sys.executable, str(ROOT / "scripts/stick.py"), *command], capture_output=True, text=True, check=False
             )
             self.assertEqual(result.returncode, 1)
             self.assertIn("--allow-flash", result.stderr)

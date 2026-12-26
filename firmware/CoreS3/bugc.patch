@@ -1,0 +1,79 @@
+--- a/esp32/main/noise_control.cpp
++++ b/esp32/main/noise_control.cpp
+@@ -2614,4 +2614,12 @@
+                 light_required, light_optional);
+ #endif
++
++    cJSON *bugc = cJSON_CreateObject();
++    cJSON_AddItemToObject(bugc, "action", string_param(
++        "come (approach marker 1), stop, report, right or left. Last three set the obstacle policy."));
++    add_command(commands, "bugc.request",
++                "Request a BugC action through the local USB guide. Accepted means queued only. "
++                "Never claim that the robot moved, stopped or arrived.",
++                bugc, nullptr);
+
+ #if CONFIG_HOMEHUB_BLE_COMMANDS
+--- a/esp32/main/sdk_token_console.c
++++ b/esp32/main/sdk_token_console.c
+@@ -130,4 +130,10 @@
+     if (pair_confirm_console_command(line)) return true;   // test rigs (dev builds only)
+ #endif
++    if (!strcmp(line, "bugc?")) {
++        extern const char *bugc_poll(void);
++        printf("@bugc 1 %s\n", bugc_poll());
++        fflush(stdout);
++        return true;
++    }
+     if (proxy_command(line)) return true;
+     if (!strcmp(line, "version")) {
+--- a/esp32/main/app.c
++++ b/esp32/main/app.c
+@@ -5177,4 +5177,42 @@
+ #endif
+
++// Keep only immutable literals, never an SDK-owned parameter after the callback.
++static portMUX_TYPE bugc_lock = portMUX_INITIALIZER_UNLOCKED;
++static const char *bugc_pending;
++static int64_t bugc_polled_us, bugc_sent_us;
++
++const char *bugc_poll(void);
++const char *bugc_poll(void) {
++    int64_t now = esp_timer_get_time();
++    portENTER_CRITICAL(&bugc_lock);
++    const char *action = bugc_pending;
++    if (action && now - bugc_sent_us > 500000) action = "stop";
++    bugc_pending = NULL;
++    bugc_polled_us = now;
++    portEXIT_CRITICAL(&bugc_lock);
++    return action ? action : "idle";
++}
++
++static cJSON *bugc_request(cJSON *params) {
++    static const char *const allowed[] = {"stop","come","report","right","left"};
++    const cJSON *item = cJSON_GetObjectItemCaseSensitive(params, "action");
++    const char *action = NULL;
++    if (cJSON_IsObject(params) && cJSON_GetArraySize(params) == 1 && cJSON_IsString(item)) {
++        for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++)
++            if (!strcmp(item->valuestring, allowed[i])) action = allowed[i];
++    }
++    if (!action) return command_error("invalid_params", "Unknown BugC action");
++    int64_t now = esp_timer_get_time();
++    portENTER_CRITICAL(&bugc_lock);
++    bool ready = bugc_polled_us && now - bugc_polled_us < 500000 &&
++                 (!bugc_pending || action == allowed[0]);
++    if (ready) {
++        bugc_pending = action;
++        bugc_sent_us = now;
++    }
++    portEXIT_CRITICAL(&bugc_lock);
++    return ready ? command_ok_accepted() : command_error("unavailable", "USB guide offline or busy");
++}
++
+ static cJSON *on_ws_command(
+     const char *command, cJSON *params, const char *request_id,
+@@ -5185,4 +5223,5 @@
+     }
+ #endif
++    if (!strcmp(command, "bugc.request")) return bugc_request(params);
+ #if CONFIG_HOMEHUB_BLE_COMMANDS
+     if (ble_commands_handles(command)) {

@@ -1,0 +1,101 @@
+#include "../firmware/common/Pad.h"
+#include <initializer_list>
+#include "../firmware/common/Drive.h"
+#include <cassert>
+#include <cstdio>
+using namespace bug;
+static Packet pkt(uint32_t n,Cmd c,uint32_t s=77) { return {Tag,s,n,c,{}}; }
+int main() {
+  Guide guide;
+  assert(!guide.offer(10,2));
+  guide.enabled = true;
+  assert(guide.offer(100,0xabcd)==0xabcd);
+  assert(!guide.accept("step 0000abcd F",300));
+  guide.offer(301,123);
+  assert(!guide.accept("step 00000070 F",302));
+  assert(guide.accept("step 0000007b F",302));
+  assert(!guide.accept("step 0000007b F",303));
+  assert(guide.command(421)==Cmd::Forward && guide.command(422)==Cmd::Idle);
+  guide.offer(500,10);
+  guide.cancel();
+  assert(!guide.accept("step 0000000a R",501));
+  assert(axis(-900,0)==Cmd::Right && axis(900,0)==Cmd::Left);
+  Drive d;
+  d.arm(false,0);
+  d.input(pkt(1,Cmd::Forward),10,10);
+  d.arm(false,10);
+  assert(d.mode == Mode::Locked && d.output == Cmd::Idle);
+  d.input(pkt(2,Cmd::Idle),50,50);
+  d.arm(false,51);
+  assert(d.mode == Mode::Remote && d.output == Cmd::Idle);
+  d.input(pkt(3,Cmd::Left),100,101);
+  assert(d.output == Cmd::Left);
+  d.input(pkt(3,Cmd::Right),150,150);
+  d.input(pkt(1,Cmd::Back),190,190);
+  d.tick(299);
+  assert(d.output == Cmd::Left);
+  d.tick(300);
+  assert(d.mode == Mode::Locked && d.output == Cmd::Idle);
+  d.input(pkt(4,Cmd::Forward),310,310);
+  assert(d.output == Cmd::Idle);
+  d.input(pkt(5,Cmd::Idle),320,320);
+  d.arm(false,330);
+  for (uint32_t i=0; i<12; ++i) {
+    uint32_t now = 350+i*Period;
+    d.input(pkt(6+i,Cmd::Forward),now,now);
+    assert(d.output == (now < 600 ? Cmd::Forward : Cmd::Idle));
+  }
+  d.input(pkt(18,Cmd::Idle),950,950);
+  d.input(pkt(19,Cmd::Back),1000,1000);
+  assert(d.output == Cmd::Back);
+  d.input(pkt(20,Cmd::Forward),1050,1050);
+  d.input(pkt(21,Cmd::Forward),1100,1100);
+  assert(d.output == Cmd::Idle);
+  d.input(pkt(22,Cmd::Idle),1150,1150);
+  d.input(pkt(23,Cmd::SpinA),1200,1200);
+  d.input(pkt(24,Cmd::Stop),1250,1250);
+  assert(d.output == Cmd::Idle && d.mode == Mode::Locked);
+  d.arm(true,1251);
+  assert(d.mode == Mode::Locked);
+  d.input(pkt(25,Cmd::Idle),1300,1300);
+  d.arm(false,1310);
+  d.input(pkt(1,Cmd::Forward,90),1320,1320);
+  assert(d.output == Cmd::Idle && d.mode == Mode::Locked);
+  d.input(pkt(2,Cmd::Idle,90),1330,1600);
+  assert(!d.ready(1600));
+  d.arm(true,1601);
+  assert(d.output == Cmd::Forward);
+  d.lock();  // Stick B
+  assert(d.output == Cmd::Idle && d.mode == Mode::Locked);
+  d.arm(true,1700);
+  d.input(pkt(1,Cmd::Stop,80),1710,1710);
+  assert(d.output == Cmd::Idle && d.mode == Mode::Locked);
+  Drive slow;
+  slow.arm(true,100);
+  slow.tick(750);
+  assert(slow.output == Cmd::Idle && slow.mode == Mode::Locked);
+  for (uint32_t start: {0u,0xffffffc0u}) {
+    Drive a;
+    a.arm(true,start);
+    for (uint32_t i=0; i<2000; ++i) {
+      a.tick(start+i);
+      assert(a.output == (i < 250 ? Cmd::Forward : i>=600 && i<850 ? Cmd::SpinA : Cmd::Idle));
+    }
+    assert(a.mode == Mode::Locked);
+    Drive b;
+    b.input(pkt(0xffffffffu,Cmd::Idle),start,start);
+    b.arm(false,start);
+    b.input(pkt(0,Cmd::Right),start+50,start+50);
+    assert(b.output == Cmd::Right);
+    b.tick(start+250);
+    assert(b.mode == Mode::Locked && b.output == Cmd::Idle);
+  }
+  assert(axis(0, 0)==Cmd::Idle && axis(899,-899)==Cmd::Idle);
+  assert(axis(-2000,300)==Cmd::Right && axis(2500,0)==Cmd::Left);
+  assert(axis(-10,-2000)==Cmd::Back && axis(0,1200)==Cmd::Forward);
+  for (uint8_t n=0; n<=7; ++n) {
+    auto m=mix(static_cast<Cmd>(n));
+    for (auto v:m.v) assert((n==0 || n==7) ? v==0 : (v==Speed || v==-Speed));
+  }
+  std::puts("OK: arming, packet age/order, radio loss, timeout, release, stop, sender reboot, auto, wrap, inputs, outputs");
+}

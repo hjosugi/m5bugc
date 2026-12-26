@@ -193,6 +193,85 @@ def flash(arguments: argparse.Namespace) -> None:
     write(images)
 
 
+def pilot(arguments: argparse.Namespace) -> None:
+    """Update only BugChecker's confirmed single-app partition."""
+    from esptool.cmds import write_flash
+
+    if latest_backup().stat().st_size != 0x400000:
+        raise StickError("4 MiB のバックアップを確認してください。")
+    build = ROOT / ".local" / arguments.mode / "BugPilot/build"
+    app = build / "BugPilot.ino.bin"
+    table = (build / "BugPilot.ino.partitions.bin").read_bytes()
+    data = app.read_bytes()
+    if (data[:1] != b"\xe9" or len(data) > 0x300000 or b"BUG version=Pilot1" not in data
+            or table[64:76] != struct.pack("<HBBII", 0x50AA, 0, 16, 0x10000, 0x300000)):
+        raise StickError("BugPilot のイメージまたは区画を確認してください。")
+    loader = open_loader(current_port())
+    try:
+        if flash_bytes(loader) != 0x400000 or loader.flash_md5sum(0x8000, len(table)).lower() != hashlib.md5(table).hexdigest():
+            raise StickError("本体と区画が違います。BugChecker の環境が必要です。")
+        write_flash(loader, [(0x10000, str(app))])
+        if loader.flash_md5sum(0x10000, len(data)).lower() != hashlib.md5(data).hexdigest():
+            raise StickError("BugPilot の照合に失敗しました。")
+    finally:
+        finish(loader)
+    print(f"BugPilot ({arguments.mode}) の書き込みと照合が完了しました。")
+
+
+def locked_status() -> str:
+    import serial
+
+    port = current_port()
+    if port.startswith("ftdi://"):
+        import pyftdi.serialext  # noqa: F401
+    with serial.serial_for_url(port, baudrate=BAUD, timeout=0.3, write_timeout=1) as link:
+        link.dtr = link.rts = False
+        deadline = time.monotonic() + 9
+        while time.monotonic() < deadline:
+            line = link.readline(256).decode("ascii", errors="replace").strip()
+            if line.startswith(("BUG version=1.0.0 board=StickC Plus ", "BUG version=Pilot1 board=StickC+ ")):
+                if "armed=0 moving=0" not in line:
+                    raise StickError("操作中です。Stick の B で停止してください。")
+                print(line, flush=True)
+                return line
+    raise StickError("停止中の BugChecker または BugPilot が見つかりません。")
+
+
+def commission(arguments: argparse.Namespace) -> None:
+    """Check the registered electronics, then test radio with motor output disabled first."""
+    if not 0 <= arguments.wait <= 600:
+        raise StickError("待ち時間は 0 から 600 秒です。")
+    latest_backup()
+    for mode in ("preview", "motors"):
+        build = ROOT / ".local" / mode / "BugPilot/build"
+        if not (build / "BugPilot.ino.bin").exists():
+            raise StickError("先に task radio:build と task pilot:build を実行してください。")
+    deadline = time.monotonic() + arguments.wait
+    while True:
+        try:
+            current_port()
+            break
+        except StickError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2)
+    time.sleep(1)
+    locked_status()
+    pilot(argparse.Namespace(mode="preview"))
+    time.sleep(2)
+    state = locked_status()
+    if "motors=0 radio=1 link=1" not in state:
+        raise StickError("確認版のまま停止します。Cardputer の電源とペア設定を確認してください。")
+    pilot(argparse.Namespace(mode="motors"))
+    time.sleep(2)
+    state = locked_status()
+    if "motors=1 radio=1 link=1" not in state:
+        raise StickError("実走版で無線の応答がありません。")
+    if "online=0" in state:
+        raise StickError("書き込み済み。台座 0x38 が応答しないためロック中です。")
+    print("Stick の書き込み、台座、無線受信、起動時のロックを確認しました。")
+
+
 def restore(arguments: argparse.Namespace) -> None:
     write([(0, arguments.backup or latest_backup())])
 
@@ -243,15 +322,22 @@ def main() -> int:
     flash_parser.add_argument("--build", type=Path, default=ROOT / ".local/build/checker")
     restore_parser = commands.add_parser("restore", help="バックアップから全体を戻す")
     restore_parser.add_argument("backup", type=Path, nargs="?")
-    for item in (flash_parser, restore_parser):
+    pilot_parser = commands.add_parser("pilot", help="BugPilot をアプリ区画に書き込む")
+    pilot_parser.add_argument("mode", choices=("preview", "motors"))
+    setup_parser = commands.add_parser("commission", help="登録済みの Stick に確認版と実走版を書き込む")
+    setup_parser.add_argument("--wait", type=int, default=0, help="USB の接続を待つ秒数")
+    for item in (flash_parser, restore_parser, pilot_parser, setup_parser):
         item.add_argument("--allow-flash", action="store_true")
     send_parser = commands.add_parser("send", help="コマンドを送り、応答を表示する")
     send_parser.add_argument("text", nargs="*")
     send_parser.add_argument("--seconds", type=float, default=5)
     arguments = parser.parse_args()
-    actions = {"bind": bind, "backup": backup, "flash": flash, "restore": restore, "send": send}
+    actions = {
+        "bind": bind, "backup": backup, "flash": flash, "pilot": pilot, "commission": commission,
+        "restore": restore, "send": send,
+    }
     try:
-        if arguments.command in ("flash", "restore") and not arguments.allow_flash:
+        if arguments.command in ("flash", "restore", "pilot", "commission") and not arguments.allow_flash:
             raise StickError("Flash を書き換えます。対象を確認して --allow-flash を付けてください。")
         actions[arguments.command](arguments)
     except StickError as error:
