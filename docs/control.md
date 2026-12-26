@@ -1,6 +1,8 @@
 # Cardputer で BugC を操作する
 
-Cardputer ADV が指示を送り、StickC Plus が BugC に I²C でモーター出力を書きます。CoreS3 は手元で音声指示を受けます。声で呼び寄せる場合は PC、固定カメラと目印も使います。
+[K033-C の StickC Plus2 の導入手順](plus2.md)
+
+Cardputer ADV が指示を送り、Stick が BugC に I²C でモーター出力を書きます。CoreS3 は手元で音声指示を受けます。声で呼び寄せる場合は PC、固定カメラと目印も使います。
 
 ## 停止と操作
 
@@ -17,7 +19,7 @@ Cardputer ADV が指示を送り、StickC Plus が BugC に I²C でモーター
 
 Joystick2 の X は取り付け方向に合わせて符号を反転します。Y とキーボードはそのままです。電源投入前に Grove に挿してください。手動は 1 回最大 250 ms、Remote の受信途絶は 200 ms でロックします。Cardputer の No Stick は返信なし、No base は Stick が台座を検出できない状態です。Preview はモーター出力を無効にしています。
 
-## ビルドと書き込み
+## 4 MiB 版 StickC Plus のビルドと書き込み
 
 [最初の準備](../README.md)で StickC Plus を登録し、バックアップと BugChecker の書き込みを済ませます。Cardputer には隣の m5cardputer で登録と全体保存を済ませた 8 MiB の ADV を使います。Launcher と Bruce を残し、nemo32 のアプリと起動選択だけを更新します。別の配置なら PAD_ROOT で指定します。
 

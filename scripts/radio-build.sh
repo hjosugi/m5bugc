@@ -3,7 +3,10 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 mode=${1:-preview}
-[[ $mode == preview || $mode == motors ]] || exit 2
+case "$mode" in
+  preview | motors | plus2-preview | plus2-motors) ;;
+  *) exit 2 ;;
+esac
 mkdir -p ".local/$mode"
 exec 9> ".local/$mode/build.lock"
 flock -n 9 || exit 1
@@ -25,7 +28,7 @@ with (Path(".local") / sys.argv[1] / "Pair.h").open("w") as h:
     print("#pragma once", file=h)
     for name, raw in zip(("Stick","Pad","PMK","LMK"),(stick,pad,data[:16],data[16:32])):
         print("constexpr uint8_t " + name + "[] = {" + ",".join(map(str,raw)) + "};",file=h)
-    print("constexpr bool MotorEnable = " + ("true" if sys.argv[1] == "motors" else "false") + ";",file=h)
+    print("constexpr bool MotorEnable = " + ("true" if sys.argv[1] in ("motors", "plus2-motors") else "false") + ";",file=h)
 PY
 flock -u 8
 export ARDUINO_DIRECTORIES_DATA="$PWD/.local/arduino/data"
@@ -47,7 +50,15 @@ compile_board() {
   arduino-cli compile --jobs 4 --fqbn "$fqbn" --build-path "$out/build" "$out"
   wc -c "$out/build/$sketch.ino.bin"
 }
-if [[ $mode == preview ]]; then
-  compile_board ControlPad m5stack:esp32:m5stack_cardputer:PartitionScheme=default_8MB
-fi
-compile_board BugPilot m5stack:esp32:m5stack_stickc_plus
+case "$mode" in
+  preview)
+    compile_board ControlPad m5stack:esp32:m5stack_cardputer:PartitionScheme=default_8MB
+    ;;
+esac
+case "$mode" in
+  plus2-*)
+    # Keep the two 0x140000-byte app slots found on the K033-C.
+    compile_board BugPilot m5stack:esp32:m5stack_stickc_plus2:PartitionScheme=default
+    ;;
+  preview | motors) compile_board BugPilot m5stack:esp32:m5stack_stickc_plus ;;
+esac

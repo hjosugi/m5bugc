@@ -106,3 +106,44 @@ tasks:
     desc: "実行: 登録済み Stick を最大3分待ち、確認版での受信後に実走版へ更新"
     cmds:
       - ./scripts/stick.py commission --wait 180 --allow-flash
+
+  plus2:build:
+    desc: K033-C の StickC Plus2 用に確認版と実走版をビルド
+    cmds:
+      - ./scripts/radio-build.sh plus2-preview
+      - ./scripts/radio-build.sh plus2-motors
+
+  plus2:backup:run:
+    desc: "実行: Plus2 の WristClock と未使用アプリ領域を含む 8 MiB 全体を保存"
+    cmds:
+      - ./scripts/plus2.py backup
+
+  plus2:preview:run:
+    desc: "実行: Plus2 の OTA1 でモーター無効版を起動し、台座と電波を確認"
+    cmds:
+      - ./scripts/plus2.py preview --allow-flash
+
+  plus2:pilot:run:
+    desc: "実行: Plus2 の OTA1 で実走版を起動（初期状態はロック）"
+    cmds:
+      - ./scripts/plus2.py motors --allow-flash
+
+  plus2:clock:run:
+    desc: "実行: Plus2 の起動先を保存済みの時計に戻す"
+    cmds:
+      - ./scripts/plus2.py clock --allow-flash
+
+  plus2:status:
+    desc: Plus2 の台座、電圧、無線、ロックを読む（USB 接続で再起動する場合あり）
+    cmds:
+      - ./scripts/plus2.py status
+
+  plus2:link:
+    desc: "停止中に両方の USB から台座と無線を8回確認（Plus2 が再起動）"
+    cmds:
+      - ./scripts/plus2-link.py
+
+  pad:status:
+    desc: Cardputer の入力と Stick からの返信を確認（USB は Cardputer のみ）
+    cmds:
+      - .local/guide-venv/bin/python guide/pad_status.py {{.CLI_ARGS}}

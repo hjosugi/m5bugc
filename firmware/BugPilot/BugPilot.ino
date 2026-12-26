@@ -4,6 +4,20 @@
 
 namespace {
 using namespace bug;
+#if defined(ARDUINO_M5STACK_STICKC_PLUS2)
+constexpr auto Board = m5::board_t::board_M5StickCPlus2;
+constexpr const char *Model = "StickCPlus2";
+#else
+constexpr auto Board = m5::board_t::board_M5StickCPlus;
+constexpr const char *Model = "StickC+";
+#endif
+constexpr uint8_t Base = 0x38;
+constexpr uint32_t BusHz = 100000;
+M5Canvas screen(&M5.Display);
+bool buffered = false;
+uint32_t packets = 0, lastAdc = 0;
+int baseMv = 0;
+Cmd incoming = Cmd::Idle;
 struct Rx { Packet data; uint32_t at; };
 QueueHandle_t events = nullptr;
 Drive drive;
@@ -15,9 +29,9 @@ char line[20];
 size_t used = 0;
 
 void report(uint32_t now) {
-  Serial.printf("BUG version=Pilot1 board=StickC+ online=%d motors=%d radio=%d link=%d neutral=%d armed=%d moving=%d output=%s\n",
-      online,MotorEnable,linked,drive.fresh(now),drive.ready(now),drive.mode!=Mode::Locked,
-      MotorEnable && applied!=Cmd::Idle && applied!=Cmd::Stop,name(drive.output));
+  Serial.printf("BUG version=Pilot1 board=%s online=%d motors=%d radio=%d link=%d neutral=%d armed=%d moving=%d output=%s input=%s rx=%lu base_mv=%d\n",
+      Model,online,MotorEnable,linked,drive.fresh(now),drive.ready(now),drive.mode!=Mode::Locked,
+      MotorEnable && applied!=Cmd::Idle && applied!=Cmd::Stop,name(drive.output),name(incoming),(unsigned long)packets,baseMv);
 }
 
 void usb(uint32_t now) {
@@ -37,7 +51,7 @@ void usb(uint32_t now) {
       buttonsReady = false;
     } else if (drive.mode==Mode::Locked && !strcmp(line,"scan")) {
       Serial.printf("SCAN sda=%d scl=%d base=%d\n",digitalRead(0),digitalRead(26),
-                    M5.Ex_I2C.scanID(0x38,100000));
+                    M5.Ex_I2C.scanID(Base,BusHz));
     } else if (!strcmp(line,"status")) report(now);
   }
 }
@@ -55,14 +69,14 @@ void receivePacket(const esp_now_recv_info_t *info, const uint8_t *bytes, int si
 bool writeDrive(Cmd cmd) {
   if (!MotorEnable) return true;
   const Motors out = mix(cmd);
-  return M5.Ex_I2C.writeRegister(0x38,0x00,reinterpret_cast<const uint8_t*>(out.v),4,100000);
+  return M5.Ex_I2C.writeRegister(Base,0x00,reinterpret_cast<const uint8_t*>(out.v),4,BusHz);
 }
 
 void actuate(uint32_t now) {
   if (!MotorEnable) {
     if (now - lastProbe >= 500) {
       lastProbe = now;
-      online = M5.Ex_I2C.scanID(0x38,100000);
+      online = M5.Ex_I2C.scanID(Base,BusHz);
     }
     return;
   }
@@ -70,7 +84,7 @@ void actuate(uint32_t now) {
     drive.lock();
     if (now - lastProbe < 100) return;
     lastProbe = now;
-    if (!M5.Ex_I2C.scanID(0x38,100000) || !writeDrive(Cmd::Idle)) return;
+    if (!M5.Ex_I2C.scanID(Base,BusHz) || !writeDrive(Cmd::Idle)) return;
     online = true;
     applied = Cmd::Idle;
   }
@@ -87,28 +101,75 @@ void actuate(uint32_t now) {
   }
   if (applied == Cmd::Idle && now - lastProbe >= 150) {
     lastProbe = now;
-    if (!M5.Ex_I2C.scanID(0x38,100000)) {
+    if (!M5.Ex_I2C.scanID(Base,BusHz)) {
       online = false;
       drive.lock();
     }
   }
 }
 
+void readBattery(uint32_t now) {
+  if (!online) { baseMv = 0; return; }
+  if (drive.output != Cmd::Idle || now-lastAdc < 1000) return;
+  lastAdc = now;
+  uint8_t raw[2]{};
+  // K033-C P6: SDA=G0, SCL=G26. R10/R12 divide BAT by 151/51.
+  if (!M5.Ex_I2C.readRegister(Base,0x30,raw,2,BusHz)) {
+    baseMv = 0;
+    return;
+  }
+  unsigned sample = raw[0] | (raw[1] << 8);
+  baseMv = sample > 0 && sample <= 4095 ? (sample * 9771 + 2047) / 4095 : 0;
+}
+
 void displayState(uint32_t now) {
-  auto &lcd = M5.Display;
-  lcd.setCursor(0,0);
-  lcd.printf("%-18s\n", MotorEnable ? "Motors enabled" : "Preview only");
-  lcd.printf("Base  %-12s\n", online ? "0x38 OK" : "NO ACK");
-  lcd.printf("Radio %-12s\n", !linked ? "No peer" :
-            drive.ready(now) ? "Neutral" : drive.fresh(now) ? "Input" : "No data");
-  lcd.printf("%-7s %-10s\n", autoSelected ? "Auto" : "Remote",
-            drive.mode == Mode::Locked ? "locked" : name(drive.output));
-  lcd.println("Tap A select");
-  lcd.println("Hold A run  B stop");
-  lcd.println("USB stop / status");
+  // Draw a single frame offscreen so the controls and status change together.
+  m5gfx::LovyanGFX &lcd = buffered ? static_cast<m5gfx::LovyanGFX&>(screen)
+                                 : static_cast<m5gfx::LovyanGFX&>(M5.Display);
+  const bool locked = drive.mode == Mode::Locked;
+  const bool rx = drive.fresh(now);
+  const bool stop = rx && incoming == Cmd::Stop;
+  const bool fault = !online || stop || (!autoSelected && !rx);
+  const uint16_t accent = fault ? 0xfba0 : locked ? 0x6e9f : 0x5f70;
+  const char *headline = !online ? "NO BASE" : stop ? "STOP" :
+      !locked ? (drive.output==Cmd::Idle ? "READY" : name(drive.output)) :
+      !autoSelected && !rx ? "NO PAD" : "LOCKED";
+  const char *hint = !online ? "Check base power" :
+      stop ? "Center + R on pad" :
+      !locked ? "B to stop" :
+      !autoSelected && !rx ? "Check Cardputer" :
+      rx && !drive.ready(now) ? "Center joystick" :
+      autoSelected ? "Hold A: test run" : "Hold A: drive";
+  lcd.fillScreen(TFT_BLACK);
+  lcd.setTextWrap(false);
+  lcd.setTextColor(TFT_WHITE,TFT_BLACK);
+  lcd.setTextSize(2);
+  lcd.setCursor(7,5);
+  lcd.printf("%s",MotorEnable ? "BugC2" : "PREVIEW");
+  lcd.setCursor(150,5);
+  if (baseMv) lcd.printf("%d.%02d V",baseMv/1000,(baseMv%1000)/10);
+  else lcd.print("--.-- V");
+  lcd.drawFastHLine(6,26,228,0x528a);
+  lcd.setTextColor(accent,TFT_BLACK);
+  lcd.setTextSize(3);
+  lcd.setCursor(7,36);
+  lcd.print(headline);
+  lcd.setTextColor(TFT_WHITE,TFT_BLACK);
+  lcd.setTextSize(2);
+  lcd.setCursor(7,71);
+  lcd.printf("%s  %s",autoSelected ? "Auto" : "Remote",
+             !linked ? "RF error" : rx ? "Pad OK" : "No link");
+  lcd.drawFastHLine(6,96,228,0x528a);
+  lcd.setCursor(7,107);
+  lcd.print(hint);
+  if (buffered) screen.pushSprite(0,0);
 }
 }
 void setup() {
+#if defined(ARDUINO_M5STACK_STICKC_PLUS2)
+  pinMode(4, OUTPUT);
+  digitalWrite(4, HIGH);  // Plus2 power hold when the USB cable is removed.
+#endif
   auto cfg = M5.config();
   cfg.internal_mic = cfg.internal_spk = false;
   M5.begin(cfg);
@@ -117,7 +178,7 @@ void setup() {
   M5.Display.setTextSize(2);
   M5.Display.setTextColor(TFT_WHITE,TFT_BLACK);
   M5.BtnA.setHoldThresh(1000);
-  if (M5.getBoard() != m5::board_t::board_M5StickCPlus ||
+  if (M5.getBoard() != Board ||
       !M5.Ex_I2C.begin(I2C_NUM_0,0,26)) {
     M5.Display.println("Check Stick/I2C");
     for (;;) delay(100);
@@ -125,6 +186,7 @@ void setup() {
   if (MotorEnable) {
     for (int attempt = 0; attempt < 3 && !writeDrive(Cmd::Idle); ++attempt) delay(2);
   }
+  buffered = screen.createSprite(240,135) != nullptr;
   events = xQueueCreate(8,sizeof(Rx));
   linked = events && radio(Stick,Pad) && esp_now_register_recv_cb(receivePacket) == ESP_OK;
 }
@@ -135,7 +197,11 @@ void loop() {
   bool received = false;
   for (int i = 0; i < 8 && linked && xQueueReceive(events,&r,0) == pdTRUE; ++i) {
     drive.input(r.data,r.at,millis());
-    received = true;
+    if (r.data.tag==Tag && r.data.command<=Cmd::Stop && millis()-r.at<Timeout) {
+      incoming = r.data.command;
+      ++packets;
+      received = true;
+    }
   }
   const uint32_t now = millis();
   usb(now);
@@ -153,6 +219,7 @@ void loop() {
   }
   drive.tick(now);
   actuate(now);
+  readBattery(now);
   if (received && r.data.tag==Tag) {
     const Feedback f{Tag,r.data.session,r.data.number,drive.mode,drive.output,online,MotorEnable};
     esp_now_send(Pad,reinterpret_cast<const uint8_t*>(&f),sizeof(f));

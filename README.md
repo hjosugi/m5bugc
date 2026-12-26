@@ -1,8 +1,10 @@
 # m5bugc
 
-M5StickC または M5StickC Plus を BugC / BugC2 の台座に載せて使うためのリポジトリです。接続を確かめるスケッチと、USB で保存、書き込み、復元するツールを入れています。
+M5StickC 系と BugC / BugC2 のためのファームウェアと USB ツールです。
 
-[Cardputer の操縦、StickC Plus の自動運転と音声誘導](docs/control.md)を使う場合は、先にこのページの BugChecker で台座の接続を確認してください。
+**BugC2 キット K033-C の StickC Plus2 は [専用の手順](docs/plus2.md) から始めてください。** Cardputer ADV と Joystick2 で直接操縦できます。音声誘導は [PC と CoreS3 の接続](docs/control.md) を参照してください。
+
+以下の BugChecker 手順は 4 MiB の StickC / StickC Plus 用です。
 
 ## 動きについて
 
@@ -13,9 +15,9 @@ BugChecker は、起動しただけでは脚を動かしません。モーター
 | 本体 | USB の ID | SoC | Flash | このリポジトリ |
 | --- | --- | --- | --- | --- |
 | StickC / StickC Plus | `0403:6001` | ESP32-PICO-D4 | 4 MB | 対象 |
-| StickC Plus2 | `1a86:55d4` | ESP32-PICO-V3-02 | 8 MB | ビルドは未対応 |
+| StickC Plus2 | `1a86:55d4` | ESP32-PICO-V3-02 | 8 MB | [Plus2 専用 BugPilot](docs/plus2.md) |
 
-`lsusb` で見分けられます。StickC Plus2 には専用のボード設定が必要なので、このリポジトリのイメージは書き込まないでください。
+`lsusb` で見分けられます。StickC Plus2 では `task plus2:build` で作った専用イメージだけを使います。
 
 ## 準備
 
