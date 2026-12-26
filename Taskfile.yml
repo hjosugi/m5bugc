@@ -1,0 +1,60 @@
+version: "3.48"
+
+tasks:
+  default:
+    desc: 利用できるtaskを表示する
+    cmds:
+      - task --list
+    silent: true
+
+  check:
+    desc: 静的検査と単体テストを実行する（実機に触れない）
+    cmds:
+      - ./scripts/check.sh
+
+  arduino:setup:
+    desc: 固定版のArduino Coreとライブラリを.localへ導入する
+    aliases: [setup]
+    cmds:
+      - ./scripts/arduino.sh setup
+
+  checker:build:
+    desc: 確認ツールをビルドする（実機に触れない）
+    cmds:
+      - ./scripts/arduino.sh build
+
+  stick:bind:
+    desc: 接続中のStickを書き込み対象として.envへ登録する
+    cmds:
+      - ./scripts/stick.py bind
+
+  stick:backup:run:
+    desc: "実行: 全Flashを保存して照合する（4 MBで約7分、本体は再起動する）"
+    cmds:
+      - ./scripts/stick.py backup
+
+  checker:install:run:
+    desc: "実行: 確認ツールを書き込む（バックアップが必要。脚は動かない）"
+    deps: [checker:build]
+    cmds:
+      - ./scripts/stick.py flash --allow-flash
+
+  stick:restore:run:
+    desc: "実行: 最新のバックアップで全Flashを戻す"
+    cmds:
+      - ./scripts/stick.py restore --allow-flash
+
+  bug:status:
+    desc: BugCの接続と電池電圧を読む
+    cmds:
+      - ./scripts/stick.py send status
+
+  bug:motors:run:
+    desc: "実行: 4つのモーターを1つずつ0.25秒動かす。本体を持ち上げてから使う"
+    cmds:
+      - ./scripts/stick.py send arm motors --seconds 5
+
+  bug:stop:
+    desc: モーターを止める
+    cmds:
+      - ./scripts/stick.py send stop --seconds 1
