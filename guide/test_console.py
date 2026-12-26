@@ -27,8 +27,13 @@ class FakePad:
         if cmd == "status":
             report = " ".join(f"{k}={v}" for k, v in self.state.items())
             return f"PAD v=1 {report}\n".encode()
+        if cmd.startswith("hold "):
+            self.state.update(hold=1, output="forward")
+        if cmd == "release":
+            self.state.update(hold=0, output="idle")
+            return b"PAD released\n"
         if cmd == "stop":
-            self.state.update(stop=1, guide=0, remote=0)
+            self.state.update(stop=1, guide=0, remote=0, hold=0)
             return b"PAD stopped\n"
         return b"PAD accepted\n"
 
@@ -102,3 +107,34 @@ class ConsoleTest(unittest.IsolatedAsyncioTestCase):
         self.console.opener = lambda: (_ for _ in ()).throw(OSError())
         self.assertEqual((await self.client.get("/api/status")).status_code, 503)
         self.assertEqual(await self.send("stop"), 503)
+
+    async def test_hold_renewal_and_release(self):
+        self.pad.state.update(continuous=1, hold=0)
+
+        async def held(token):
+            return await self.client.post("/api/forward", headers={
+                "Origin": URL, "X-Uribotto": "console", "X-Step": token, "X-Mode": "hold"})
+
+        token = (await self.status())["nonce"]
+        for _ in range(8):
+            r = await held(token)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(self.pad.commands[-1], "hold 0abc1234 F")
+            self.assertEqual((await held(token)).status_code, 409)
+            self.assertNotIn("nonce", await self.status())
+            token = r.json()["renew"]
+        self.assertEqual(await self.send("release"), 200)
+        self.assertEqual(self.pad.commands[-1], "release")
+        self.assertEqual((await held(token)).status_code, 409)
+        token = (await self.status())["nonce"]
+        r = await held(token)
+        token = r.json()["renew"]
+        self.console.renewal = (token, 0)
+        self.assertEqual((await held(token)).status_code, 409)
+        self.assertEqual(await self.send("stop"), 200)
+        self.assertNotIn("nonce", await self.status())
+
+    async def test_no_continuous_command_to_old_pad(self):
+        token = (await self.status())["nonce"]
+        self.assertEqual(self.console.handle("forward", token, True)[1], 409)
+        self.assertEqual(set(self.pad.commands), {"status"})

@@ -1,5 +1,5 @@
 #include <M5Unified.h>
-#include "Drive.h"
+#include "Motion.h"
 #include "Radio.h"
 #include "Robot.h"
 
@@ -22,6 +22,9 @@ Cmd incoming = Cmd::Idle;
 struct Rx { Packet data; uint32_t at; };
 QueueHandle_t events = nullptr;
 Drive drive;
+Motion motion;
+Motors lastMotors{};
+uint32_t lastGyro = 0;
 bool autoSelected = false, linked = false, online = false, buttonsReady = false;
 uint32_t lastDraw = 0, lastProbe = 0;
 Cmd applied = Cmd::Stop;
@@ -30,9 +33,10 @@ char line[20];
 size_t used = 0;
 
 void report(uint32_t now) {
-  Serial.printf("BUG version=Pilot1 board=%s online=%d motors=%d radio=%d link=%d neutral=%d armed=%d moving=%d output=%s input=%s rx=%lu base_mv=%d power=%d\n",
+  Serial.printf("BUG version=Pilot1 board=%s online=%d motors=%d radio=%d link=%d neutral=%d armed=%d moving=%d output=%s input=%s rx=%lu base_mv=%d power=%d imu=%d bias_ok=%d spin=%d trim=%d age_ms=%lu\n",
       Model,online,MotorEnable,linked,drive.fresh(now),drive.ready(now),drive.mode!=Mode::Locked,
-      MotorEnable && applied!=Cmd::Idle && applied!=Cmd::Stop,name(drive.output),name(incoming),(unsigned long)packets,baseMv,drive.power());
+      MotorEnable && applied!=Cmd::Idle && applied!=Cmd::Stop,name(drive.output),name(incoming),(unsigned long)packets,baseMv,drive.power(),
+      M5.Imu.isEnabled(),motion.heading.ready(now),motion.heading.sign(),motion.heading.correction(drive.output,now),(unsigned long)drive.age(now));
 }
 
 void usb(uint32_t now) {
@@ -67,10 +71,21 @@ void receivePacket(const esp_now_recv_info_t *info, const uint8_t *bytes, int si
   xQueueSend(events,&r,0);
 }
 
-bool writeDrive(Cmd cmd) {
+bool writeDrive(Motors out) {
   if (!MotorEnable) return true;
-  const Motors out = mix(cmd,drive.power());
-  return M5.Ex_I2C.writeRegister(Base,0x00,reinterpret_cast<const uint8_t*>(out.v),4,BusHz);
+  if (!M5.Ex_I2C.writeRegister(Base,0x00,reinterpret_cast<const uint8_t*>(out.v),4,BusHz))
+    return false;
+  lastMotors = out;
+  return true;
+}
+
+void readGyro(uint32_t now) {
+  if (!M5.Imu.isEnabled() || now-lastGyro < 10) return;
+  lastGyro = now;
+  if (M5.Imu.update() & m5::IMU_Class::sensor_mask_gyro) {
+    const auto &data = M5.Imu.getImuData();
+    motion.heading.sample(now,data.gyro.z,data.accel.z);
+  }
 }
 
 void actuate(uint32_t now) {
@@ -85,19 +100,21 @@ void actuate(uint32_t now) {
     drive.lock();
     if (now - lastProbe < 100) return;
     lastProbe = now;
-    if (!M5.Ex_I2C.scanID(Base,BusHz) || !writeDrive(Cmd::Idle)) return;
+    if (!M5.Ex_I2C.scanID(Base,BusHz) || !writeDrive({})) return;
     online = true;
     applied = Cmd::Idle;
   }
-  if (applied != drive.output) {
-    if (writeDrive(drive.output)) {
+  const Motors next = motion.frame(drive,now);
+  if (applied != drive.output || memcmp(next.v,lastMotors.v,sizeof(next.v)) != 0) {
+    if (writeDrive(next)) {
       applied = drive.output;
       return;
     }
     // A failed transfer can leave the last PWM active. Keep trying zero.
     drive.lock();
+    motion.reset(now);
     online = false;
-    for (int attempt = 0; attempt < 3 && !writeDrive(Cmd::Idle); ++attempt) delay(2);
+    for (int attempt = 0; attempt < 3 && !writeDrive({}); ++attempt) delay(2);
     return;
   }
   if (applied == Cmd::Idle && now - lastProbe >= 150) {
@@ -168,6 +185,10 @@ void displayState(uint32_t now) {
   lcd.setCursor(7,71);
   lcd.printf("%s  %s",autoSelected ? "Auto" : "Remote",
              !linked ? "RF error" : rx ? "Pad OK" : "No link");
+  if (rx && linked && drive.mode==Mode::Remote) {
+    lcd.setCursor(182,71);
+    lcd.print(!motion.heading.ready(now) ? "--" : motion.heading.sign() ? "GYRO" : "Q/E");
+  }
   lcd.drawFastHLine(6,96,228,0x528a);
   lcd.setTextSize(1);
   lcd.setFont(&fonts::lgfxJapanGothic_16);
@@ -195,7 +216,7 @@ void setup() {
     for (;;) delay(100);
   }
   if (MotorEnable) {
-    for (int attempt = 0; attempt < 3 && !writeDrive(Cmd::Idle); ++attempt) delay(2);
+    for (int attempt = 0; attempt < 3 && !writeDrive({}); ++attempt) delay(2);
   }
   buffered = screen.createSprite(240,135) != nullptr;
   events = xQueueCreate(8,sizeof(Rx));
@@ -205,10 +226,11 @@ void loop() {
   M5.update();
   drive.tick(millis());
   Rx r{};
+  Packet accepted{};
   bool received = false;
   for (int i = 0; i < 8 && linked && xQueueReceive(events,&r,0) == pdTRUE; ++i) {
-    drive.input(r.data,r.at,millis());
-    if (r.data.tag==Tag && r.data.command<=Cmd::Stop && millis()-r.at<Timeout) {
+    if (drive.input(r.data,r.at,millis())) {
+      accepted = r.data;
       incoming = r.data.command;
       ++packets;
       received = true;
@@ -232,9 +254,10 @@ void loop() {
   }
   drive.tick(now);
   actuate(now);
+  readGyro(now);
   readBattery(now);
-  if (received && r.data.tag==Tag) {
-    const Feedback f{Tag,r.data.session,r.data.number,drive.mode,drive.output,online,MotorEnable};
+  if (received) {
+    const Feedback f{Tag,accepted.session,accepted.number,drive.mode,drive.output,online,MotorEnable};
     esp_now_send(Pad,reinterpret_cast<const uint8_t*>(&f),sizeof(f));
   }
   if (now-lastReport >= 1000 && drive.mode==Mode::Locked) {

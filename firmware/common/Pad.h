@@ -53,21 +53,28 @@ class Guide {
   uint32_t ticket = 0, issued = 0, started = 0;
   Cmd step = Cmd::Idle;
  public:
-  bool enabled = false;
-  void cancel() {
+  bool enabled = false, holding = false;
+  void release() {
     ticket = 0;
     step = Cmd::Idle;
+    holding = false;
+  }
+  bool expired(uint32_t now) const { return holding && now-started >= Timeout; }
+  void cancel() {
+    release();
     enabled = false;
   }
   uint32_t offer(uint32_t now, uint32_t random) {
-    ticket = enabled && step == Cmd::Idle ? random : 0;
+    ticket = enabled && (step == Cmd::Idle || holding) ? random : 0;
     issued = now;
     return ticket;
   }
   bool accept(const char *line, uint32_t now) {
-    if (!enabled || !ticket || now-issued >= Timeout || step != Cmd::Idle) return false;
+    const bool hold = strncmp(line,"hold ",5)==0;
+    if (!enabled || !ticket || now-issued >= Timeout || expired(now) ||
+        (step != Cmd::Idle && !(holding && hold))) return false;
     char prefix[16];
-    snprintf(prefix, sizeof(prefix), "step %08lx ", (unsigned long)ticket);
+    snprintf(prefix, sizeof(prefix), "%s %08lx ", hold ? "hold" : "step", (unsigned long)ticket);
     const size_t len = strlen(prefix);
     if (strncmp(line, prefix, len) != 0 || strlen(line+len) != 1) return false;
     ticket = 0;
@@ -80,11 +87,13 @@ class Guide {
       case 'E': step = Cmd::SpinB; break;
       default: return false;
     }
+    holding = hold;
     started = now;
     return true;
   }
   Cmd command(uint32_t now) {
-    if (now-started >= 120) step = Cmd::Idle;
+    if (expired(now)) return Cmd::Stop;
+    if (!holding && now-started >= 120) step = Cmd::Idle;
     return enabled ? step : Cmd::Idle;
   }
 };

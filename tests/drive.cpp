@@ -1,6 +1,6 @@
 #include "../firmware/common/Pad.h"
 #include <initializer_list>
-#include "../firmware/common/Drive.h"
+#include "../firmware/common/Motion.h"
 #include <cassert>
 #include <cstdio>
 using namespace bug;
@@ -74,41 +74,44 @@ void testPower() {
   Drive d;
   d.input(pkt(1,Cmd::Idle),0,0);
   d.cyclePower(1);
-  assert(d.power()==40 && d.mode==Mode::Locked);
+  assert(d.power()==30 && d.mode==Mode::Locked);
   d.arm(false,2);
-  for (int level : {50,75,40,50,75}) {
+  for (int level : {40,50,30,40,50}) {
     d.cyclePower(3);
     assert(d.power()==level && d.output==Cmd::Idle);
   }
   d.input(pkt(2,Cmd::Forward),10,10);
   d.cyclePower(11);
-  assert(d.power()==75 && d.output==Cmd::Forward);
+  assert(d.power()==50 && d.output==Cmd::Forward);
   for (uint32_t n=3; n<=7; ++n) {
-    uint32_t now=10+(n-2)*Period;
+    uint32_t now=10+(n-2)*50;
     d.input(pkt(n,Cmd::Forward),now,now);
   }
   d.cyclePower(261);  // Released by timeout, but the joystick is still held.
-  assert(d.power()==75 && d.output==Cmd::Idle);
+  assert(d.power()==50 && d.output==Cmd::Idle);
   d.input(pkt(8,Cmd::Idle),310,310);
   d.cyclePower(510);
-  assert(d.power()==75);
+  assert(d.power()==50);
   d.tick(510);
-  assert(d.power()==40 && d.mode==Mode::Locked);
+  assert(d.power()==30 && d.mode==Mode::Locked);
   d.input(pkt(9,Cmd::Idle),520,520);
   d.arm(false,521);
   d.cyclePower(522);
   d.input(pkt(10,Cmd::Stop),530,530);
-  assert(d.power()==40 && d.mode==Mode::Locked);
+  assert(d.power()==30 && d.mode==Mode::Locked);
   d.input(pkt(11,Cmd::Idle),540,540);
   d.arm(true,541);
   d.cyclePower(542);
   assert(d.power()==40 && d.output==Cmd::Forward);
+  d.input(pkt(12,Cmd::Idle),690,690);
   d.tick(791);
   assert(d.power()==40 && d.output==Cmd::Idle);
+  d.input(pkt(13,Cmd::Idle),850,850);
+  d.input(pkt(14,Cmd::Idle),1010,1010);
   d.tick(1141);
   assert(d.power()==40 && d.output==Cmd::SpinA);
   d.lock();
-  assert(d.power()==40 && d.output==Cmd::Idle);
+  assert(d.power()==30 && d.output==Cmd::Idle);
   constexpr int signs[][4] = {
     {0,0,0,0}, {1,-1,1,-1}, {-1,1,-1,1}, {-1,-1,1,1},
     {1,1,-1,-1}, {1,1,1,1}, {-1,-1,-1,-1}, {0,0,0,0}
@@ -122,7 +125,150 @@ void testPower() {
   }
 }
 
+static void testContinuous() {
+  const Control forward = digital(Cmd::Forward);
+  assert(joystickInput(0,651).y==1 && joystickInput(-4095,0).x==100);
+  assert(joystickInput(4095,0).x==-100 && joystickInput(900,4000).x==0);
+  assert(joystickInput(0,2000).y>25 && joystickInput(0,2000).y<50);
+  int previous=0;
+  for (int i=0;i<=4095;++i) {
+    int y=joystickInput(0,i).y;
+    assert(y>=previous && y<=previous+1);
+    previous=y;
+  }
+  for (int x=-100; x<=100; ++x) for (int y=-100; y<=100; ++y) {
+    Control c{int8_t(x),int8_t(y),1};
+    Motors m=vectorMix(c,50,0);
+    for (int v:m.v) assert(magnitude(v)<=50);
+    assert(m.v[0]==-m.v[3] && m.v[1]==-m.v[2]);
+  }
+  const auto diagonal=vectorMix({100,100,1},30,0);
+  assert(diagonal.v[0]==30 && !diagonal.v[1] && !diagonal.v[2] && diagonal.v[3]==-30);
+
+  for (uint32_t t:{0u,0xfffffff0u}) {
+    Drive d;
+    Motion motion;
+    d.input(pkt(1,Cmd::Idle),t,t);
+    d.arm(false,t);
+    uint32_t seq=1;
+    Motors m{};
+    for (uint32_t dt=0;dt<3000;dt+=10) {
+      if (dt%Period==0) d.input({Tag,77,++seq,Cmd::Forward,forward},t+dt,t+dt);
+      d.tick(t+dt);
+      m=motion.frame(d,t+dt);
+      assert(d.output==Cmd::Forward && m.v[0]>0 && m.v[0]<=45);
+      if (dt==50) assert(m.v[0]>30);
+      if (dt>160) assert(m.v[0]==30);
+    }
+    for (int dt=3000;dt<=3100;dt+=10) {
+      if (dt%Period==0) d.input({Tag,77,++seq,Cmd::Back,digital(Cmd::Back)},t+dt,t+dt);
+      const auto next=motion.frame(d,t+dt);
+      assert(next.v[0]*m.v[0]>=0 && magnitude(next.v[0]-m.v[0])<=8);
+      m=next;
+    }
+    assert(m.v[0]==-30);
+    d.input(pkt(++seq,Cmd::Idle),t+3101,t+3101);
+    for (auto v:motion.frame(d,t+3101).v) assert(v==0);
+    d.input({Tag,77,++seq,Cmd::Forward,{0,40,1}},t+3120,t+3120);
+    for (int dt=0;dt<=160;dt+=10) {
+      if (dt && dt%Period==0) d.input({Tag,77,++seq,Cmd::Forward,{0,40,1}},t+3120+dt,t+3120+dt);
+      m=motion.frame(d,t+3120+dt);
+    }
+    assert(m.v[0]>12 && m.v[0]<30);
+    d.tick(t+3470);
+    assert(d.mode==Mode::Locked);
+    for (auto v:motion.frame(d,t+3470).v) assert(v==0);
+    d.input(pkt(++seq,Cmd::Idle),t+3480,t+3480);
+    d.arm(false,t+3480);
+    d.input({Tag,77,++seq,Cmd::Forward,{0,-100,1}},t+3490,t+3490);
+    assert(d.mode==Mode::Locked);
+  }
+  Guide guide;
+  guide.enabled=true;
+  for (uint32_t now=100;now<900;now+=80) {
+    assert(guide.offer(now,123)==123);
+    assert(guide.accept("hold 0000007b F",now));
+    assert(!guide.accept("hold 0000007b F",now));
+    assert(guide.command(now+75)==Cmd::Forward);
+  }
+  assert(guide.command(1020)==Cmd::Stop);
+  guide.release();
+  assert(guide.command(1021)==Cmd::Idle && !guide.holding);
+  assert(!guide.accept("hold 0000007b F",1021));
+}
+
+static void testHeading() {
+  for (int sign : {-1,1}) {
+    Heading h;
+    for (int t=0;t<=500;t+=10) h.sample(t,1.0f,1.0f);
+    assert(h.ready(500) && !h.sign());
+    h.change(Cmd::SpinA,510);
+    for (int t=520;t<=660;t+=10) h.sample(t,1.0f+100*sign,1.0f);
+    assert(h.sign()==sign && h.correction(Cmd::SpinA,660)==0);
+    h.change(Cmd::Forward,670);
+    for (int t=680;t<=780;t+=10) h.sample(t,31,1);
+    int correction=h.correction(Cmd::Forward,780);
+    assert(correction==-5*sign);
+    assert(h.correction(Cmd::Forward,825)==0);
+    h.sample(830,1600,1);
+    assert(!h.ready(830) && h.correction(Cmd::Forward,830)==0);
+    h.change(Cmd::Idle,840);
+    assert(!h.correction(Cmd::Idle,840));
+  }
+  Drive d;
+  Motion motion;
+  d.arm(true,0);
+  for (uint32_t now=0;now<=860;now+=10) {
+    d.tick(now);
+    const int speed=motion.frame(d,now).v[0];
+    if (now==0 || now==600) assert(speed>0 && speed<40);
+    if (now==100 || now==700) assert(speed==40);
+    if (now==230 || now==830) assert(speed>0 && speed<20);
+    if ((now>=250 && now<600) || now>=850) assert(!speed);
+  }
+}
+
+static void testRadioGaps() {
+  for (uint32_t start : {0u,0xfffffe80u}) {
+    Drive d;
+    Motion motion;
+    d.input(pkt(1,Cmd::Idle),start,start);
+    d.arm(false,start);
+    Packet held{Tag,77,1,Cmd::Forward,digital(Cmd::Forward)};
+    for (uint32_t t=0;t<=300;t+=10) {
+      if (t%Period==0) {
+        ++held.number;
+        assert(d.input(held,start+t,start+t));
+      }
+      motion.frame(d,start+t);
+    }
+    int prev=30;
+    for (uint32_t gap=10;gap<=200;gap+=10) {
+      const uint32_t now=start+300+gap;
+      assert(!d.input(held,now,now));  // A duplicate cannot keep the motor alive.
+      const auto m=motion.frame(d,now);
+      if (gap<=90) assert(m.v[0]==30);
+      else assert(m.v[0]<prev);
+      if (gap==200) assert(!m.v[0] && d.mode==Mode::Locked);
+      prev=m.v[0];
+    }
+    ++held.number;
+    d.input(held,start+510,start+510);
+    assert(d.mode==Mode::Locked && d.output==Cmd::Idle);
+    d.arm(false,start+520);
+    assert(d.mode==Mode::Locked);
+    d.input(pkt(++held.number,Cmd::Idle),start+530,start+530);
+    d.arm(true,start+535);
+    assert(d.mode==Mode::Auto);
+    d.tick(start+730);
+    assert(d.mode==Mode::Locked && d.output==Cmd::Idle);
+  }
+}
+
 int main() {
+  testRadioGaps();
+  testContinuous();
+  testHeading();
   testPower();
   testStopGate();
   Guide guide;
@@ -138,7 +284,7 @@ int main() {
   guide.offer(500,10);
   guide.cancel();
   assert(!guide.accept("step 0000000a R",501));
-  assert(axis(-900,0)==Cmd::Right && axis(900,0)==Cmd::Left);
+  assert(joystickInput(-900,0).direction()==Cmd::Right && joystickInput(900,0).direction()==Cmd::Left);
   Drive d;
   d.arm(false,0);
   d.input(pkt(1,Cmd::Forward),10,10);
@@ -160,7 +306,7 @@ int main() {
   d.input(pkt(5,Cmd::Idle),320,320);
   d.arm(false,330);
   for (uint32_t i=0; i<12; ++i) {
-    uint32_t now = 350+i*Period;
+    uint32_t now = 350+i*50;
     d.input(pkt(6+i,Cmd::Forward),now,now);
     assert(d.output == (now < 600 ? Cmd::Forward : Cmd::Idle));
   }
@@ -209,8 +355,8 @@ int main() {
     b.tick(start+250);
     assert(b.mode == Mode::Locked && b.output == Cmd::Idle);
   }
-  assert(axis(0, 0)==Cmd::Idle && axis(899,-899)==Cmd::Idle);
-  assert(axis(-2000,300)==Cmd::Right && axis(2500,0)==Cmd::Left);
-  assert(axis(-10,-2000)==Cmd::Back && axis(0,1200)==Cmd::Forward);
+  assert(joystickInput(0, 0).direction()==Cmd::Idle && joystickInput(650,-650).direction()==Cmd::Idle);
+  assert(joystickInput(-2000,300).direction()==Cmd::Right && joystickInput(2500,0).direction()==Cmd::Left);
+  assert(joystickInput(-10,-2000).direction()==Cmd::Back && joystickInput(0,1200).direction()==Cmd::Forward);
   std::puts("OK: arming, packet age/order, radio loss, timeout, release, stop, sender reboot, auto, wrap, inputs, motor directions and power");
 }

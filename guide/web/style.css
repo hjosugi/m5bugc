@@ -76,3 +76,5 @@ body { container-type: inline-size; }
   [data-cmd="back"] { grid-row: 2; }
   button { overflow-wrap: anywhere; }
 }
+
+button.pressed { border-color: var(--ink); background: var(--ink); color: white; }

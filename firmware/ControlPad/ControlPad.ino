@@ -9,6 +9,7 @@ bool connected = false, joystick = false, heldG = false;
 bool centered = false, heard = false;
 uint32_t lastTx = 0, lastDraw = 0, sessionId = 0, counter = 0, lastAck = 0;
 int16_t xy[2]{};
+Control manualAxes{};
 Guide guide;
 StopGate gate;
 M5Canvas screen(&M5.Display);
@@ -44,14 +45,17 @@ Cmd keyCommand() {
 
 Cmd controls() {
   const Cmd key = keyCommand();
+  manualAxes = digital(key);
   if (key == Cmd::Stop || M5.BtnA.isPressed()) return Cmd::Stop;
   if (!joystick) return key;
   uint8_t button = 1;
   if (!M5.Ex_I2C.readRegister(0x63,0x50,reinterpret_cast<uint8_t*>(xy),4,100000) ||
       !M5.Ex_I2C.readRegister(0x63,0x20,&button,1,100000) || button == 0) return Cmd::Stop;
-  Cmd stick = axis(xy[0],xy[1]);
-  if (M5Cardputer.Keyboard.isPressed()) return stick == Cmd::Idle ? key : Cmd::Stop;
-  return stick;
+  if (magnitude(xy[0])>4095 || magnitude(xy[1])>4095) return Cmd::Stop;
+  const Control stick = joystickInput(xy[0],xy[1]);
+  if (M5Cardputer.Keyboard.isPressed()) return stick.held ? Cmd::Stop : key;
+  manualAxes = stick;
+  return stick.direction();
 }
 
 void stopPad() {
@@ -76,13 +80,17 @@ void usb(uint32_t now, Cmd manual) {
     if (!strcmp(line,"stop")) {
       stopPad();
       Serial.println("PAD stopped");
+    } else if (!strcmp(line,"release")) {
+      guide.release();
+      Serial.println("PAD released");
     } else if (!strcmp(line,"status")) {
-      Serial.printf("PAD v=1 radio=%d joy=%d x=%d y=%d input=%s stop=%d lock_ack=%d guide=%d link=%d base=%d motors=%d remote=%d output=%s ticket=%08lx\n",
+      Serial.printf("PAD v=1 radio=%d joy=%d x=%d y=%d input=%s stop=%d lock_ack=%d guide=%d link=%d base=%d motors=%d remote=%d output=%s dx=%d dy=%d continuous=1 hold=%d ticket=%08lx\n",
           connected,joystick,-int(xy[0]),int(xy[1]),name(manual),gate.latched,gate.latched && gate.confirmed,guide.enabled,live,
           live && feedback.base,live && feedback.motors,live && feedback.mode==Mode::Remote,
-          live ? name(feedback.output) : "unknown",(unsigned long)guide.offer(now,esp_random()));
-    } else if (!strncmp(line,"step ",5)) {
-      if (live && feedback.mode==Mode::Remote && feedback.output==Cmd::Idle &&
+          live ? name(feedback.output) : "unknown",manualAxes.x,manualAxes.y,guide.holding,(unsigned long)guide.offer(now,esp_random()));
+    } else if (!strncmp(line,"step ",5) || !strncmp(line,"hold ",5)) {
+      if (live && feedback.mode==Mode::Remote && feedback.base && feedback.motors &&
+          (feedback.output==Cmd::Idle || guide.holding) &&
           !gate.latched && manual==Cmd::Idle && guide.accept(line,now)) Serial.println("PAD accepted");
       else { stopPad(); Serial.println("PAD refused"); }
     }
@@ -118,9 +126,7 @@ void displayState(Cmd manual, uint32_t now) {
   } else {
     title = feedback.motors ? (guide.enabled ? "GUIDE" : "READY") : "PREVIEW";
     hint = !feedback.motors ? "確認版：モーター無効" :
-           guide.enabled ? "PC からの誘導中" :
-           manual != Cmd::Idle && feedback.output == Cmd::Idle ? "中央に戻して次の操作" :
-           "前後左右に倒して移動";
+           guide.enabled ? "PC からの操作中" : "倒す量で速度を調整";
     extra = "押し込みか本体 B で停止";
   }
   lcd.fillScreen(TFT_BLACK);
@@ -133,7 +139,8 @@ void displayState(Cmd manual, uint32_t now) {
   lcd.setTextColor(TFT_WHITE);
   lcd.setTextSize(2);
   lcd.setCursor(7,39);
-  lcd.printf("Input  %s", name(manual));
+  if (translation(manual)) lcd.printf("X%+4d  Y%+4d",manualAxes.x,manualAxes.y);
+  else lcd.printf("Input  %s", name(manual));
   lcd.setCursor(7,59);
   lcd.printf("Stick  %s", !live ? "--" : feedback.mode==Mode::Locked ? "locked" : name(feedback.output));
   lcd.drawFastHLine(6,81,228,0x528a);
@@ -181,7 +188,9 @@ void loop() {
   }
   auto &kb = M5Cardputer.Keyboard;
   const bool g = kb.isPressed()==1 && kb.isKeyPressed('g');
-  if (manual == Cmd::Stop || (guide.enabled && (!linked(now) ||
+  if (manual == Cmd::Stop || guide.expired(now) ||
+      (!gate.latched && heard && feedback.mode==Mode::Remote && !linked(now)) ||
+      (guide.enabled && (!linked(now) ||
       feedback.mode!=Mode::Remote || manual!=Cmd::Idle || (kb.isPressed() && !g)))) stopPad();
   const bool reset = kb.isPressed()==1 && (kb.isKeyPressed('r') || kb.isKeyPressed('R'));
   gate.observe(feedback, linked(now), manual == Cmd::Idle, reset);
@@ -198,7 +207,12 @@ void loop() {
   if (connected && now-lastTx >= Period) {
     lastTx = now;
     const Cmd cmd = gate.outgoing(requested, counter + 1);
-    const Packet p{Tag,sessionId,++counter,cmd,{}};
+    Control axes{};
+    if (cmd != Cmd::Idle && cmd != Cmd::Stop) {
+      if (!guide.enabled) axes = manualAxes;
+      else if (guide.holding) axes = digital(cmd);
+    }
+    const Packet p{Tag,sessionId,++counter,cmd,axes};
     esp_now_send(Stick,reinterpret_cast<const uint8_t*>(&p),sizeof(p));
   }
   if (now-lastDraw >= 120) {

@@ -1,4 +1,4 @@
-"""Local, single-pulse remote for the paired Cardputer. No camera or AI needed."""
+"""Local press-and-hold remote for the paired Cardputer. No camera or AI needed."""
 import asyncio
 import contextlib
 import re
@@ -33,9 +33,11 @@ def connect():
     return serial.Serial(path, 115200, timeout=.05, write_timeout=.15, exclusive=True)
 
 
-def ready(p):
+def ready(p, renewing=False):
     return (all(p.get(k) == "1" for k in ("radio", "link", "base", "motors", "remote", "guide"))
-            and p.get("stop") == "0" and p.get("input") == p.get("output") == "idle"
+            and p.get("stop") == "0" and p.get("input") == "idle"
+            and (p.get("hold") == "1" if renewing else
+                 p.get("output") == "idle" and p.get("hold", "0") == "0")
             and re.fullmatch("[0-9a-f]{8}", p.get("ticket", "")) and p["ticket"] != "00000000")
 
 
@@ -46,8 +48,10 @@ class Console:
         self.lock = threading.Lock()
         self.offers = {}
         self.last_use = self.next_step = 0
+        self.renewal = None
 
     def close(self):
+        self.renewal = None
         self.offers.clear()
         if self.pad is not None:
             self.pad.close()
@@ -62,32 +66,43 @@ class Console:
             finally:
                 self.lock.release()
 
-    def handle(self, action="status", nonce=""):
-        # Never queue a delayed move. A stop can wait for an in-flight exchange.
-        if not self.lock.acquire(timeout=-1 if action == "stop" else 0 if action == "status" else .06):
+    def handle(self, action="status", nonce="", hold=False):
+        # No worker drives the robot on its own. Renewals must come from a
+        # pressed key/pointer, with a fresh one-use token returned to that tab.
+        timeout = -1 if action in ("stop", "release") else 0 if action == "status" else .06
+        if not self.lock.acquire(timeout=timeout):
             return {"error": "通信中です。もう一度押してください"}, 409
         try:
             now = time.monotonic()
-            if action == "stop":
+            if action in ("stop", "release"):
                 self.offers.clear()
+                self.renewal = None
                 if self.pad is None:
                     self.pad = self.opener()
-                if exchange(self.pad, "stop", b"PAD ") != "PAD stopped":
+                expected = "PAD stopped" if action == "stop" else "PAD released"
+                if exchange(self.pad, action, b"PAD ") != expected:
                     raise RuntimeError("停止応答なし")
-                return {"message": "停止を送信しました"}, 200
+                return {"message": "停止を送信しました" if action == "stop" else "操作を終了しました"}, 200
             if action != "status":
-                if (action not in STEPS or now < self.next_step or
-                        self.offers.pop(nonce, 0) <= now or self.pad is None):
+                renewing = hold and self.renewal is not None and nonce == self.renewal[0]
+                deadline = self.renewal[1] if renewing else self.offers.pop(nonce, 0)
+                if (action not in STEPS or now < self.next_step or deadline <= now or self.pad is None):
                     return {"error": "操作は無効です。状態を確認してください"}, 409
                 self.offers.clear()
+                self.renewal = None
                 p = pad_state(self.pad)
-                if not ready(p) or time.monotonic() - now >= .18:
+                if (not ready(p, renewing) or (hold and p.get("continuous") != "1") or
+                        time.monotonic() >= min(now+.15, deadline)):
                     return {"error": "操縦許可と接続を確認してください"}, 409
-                cmd = f"step {p['ticket']} {STEPS[action]}"
-                self.next_step = time.monotonic() + .35
+                verb = "hold" if hold else "step"
+                cmd = f"{verb} {p['ticket']} {STEPS[action]}"
                 if exchange(self.pad, cmd, b"PAD ") != "PAD accepted":
                     self.close()
                     return {"error": "Cardputer が拒否しました。Stick の B で停止してください"}, 409
+                if hold:
+                    self.renewal = (secrets.token_hex(16), now+.18)
+                    return {"renew": self.renewal[0], "output": p["output"]}, 200
+                self.next_step = time.monotonic() + .35
                 return {"message": "指令を受け付けました"}, 200
 
             if self.pad is None:
@@ -100,7 +115,10 @@ class Console:
             else:
                 p = pad_state(self.pad)
             data = {k: p.get(k) == "1" for k in FLAGS}
-            data.update(input=p.get("input"), output=p.get("output"), usb=True)
+            data.update(input=p.get("input"), output=p.get("output"), usb=True,
+                        continuous=p.get("continuous")=="1", dx=p.get("dx"), dy=p.get("dy"))
+            if p.get("hold") != "1":
+                self.renewal = None
             if ready(p) and now >= self.next_step and time.monotonic() - now < .18:
                 data["nonce"] = secrets.token_hex(16)
                 self.offers = {k: v for k, v in self.offers.items() if v > now}
@@ -145,9 +163,10 @@ def create_app(control):
         headers = request.headers
         if (headers.get("origin") != f"http://{ADDRESS}" or
                 headers.get("x-uribotto") != "console" or
-                action not in (*STEPS, "stop")):
+                action not in (*STEPS, "stop", "release")):
             return JSONResponse({"error": "操作を拒否しました"}, status_code=403)
-        result, code = await run_in_threadpool(control.handle, action, headers.get("x-step", ""))
+        result, code = await run_in_threadpool(control.handle, action, headers.get("x-step", ""),
+                                               headers.get("x-mode") == "hold")
         return JSONResponse(result, status_code=code)
 
     routes = [Route(path, read) for path in ("/", "/style.css", "/panel.js", "/api/status")]
