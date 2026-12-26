@@ -11,10 +11,18 @@ WORDS = {"こっちに来て": "come", "こっちにきて": "come", "止まっ�
          "障害物があれば右へ": "right", "障害物があれば左へ": "left", "障害物を知らせて": "report"}
 
 
-def request(action="status"):
-    action = WORDS.get(action, action)
+def resolve(action):
+    if action.startswith("うりぼっと、"):
+        action = WORDS.get(action.removeprefix("うりぼっと、"))
+    else:
+        action = WORDS.get(action, action)
     if action not in ACTIONS:
         raise ValueError("知らない指示です")
+    return action
+
+
+def request(action="status"):
+    action = resolve(action)
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as link:
             link.settimeout(.8)
@@ -27,7 +35,7 @@ def request(action="status"):
 
 def muse_spec():
     return {
-        "description": "実機への指示。come は目印1に接近、stop は停止。right, left, report は障害物への方針。status は状態確認。受付と実行結果を区別する。",
+        "description": "うりぼっとへの指示。come は目印1に接近、stop は停止。right, left, report は障害物への方針。status は状態確認。受付と実行結果を区別する。",
         "exec": [sys.executable, str(Path(__file__).resolve()), "--json"],
         "required": {"action": {"type": "string", "description": ", ".join(ACTIONS)}},
         "timeout_ms": 2000,

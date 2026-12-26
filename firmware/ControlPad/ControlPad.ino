@@ -1,14 +1,18 @@
 #include <M5Cardputer.h>
 #include "Pad.h"
 #include "Radio.h"
+#include "Robot.h"
 
 namespace {
 using namespace bug;
-bool connected = false, joystick = false, halted = false, heldG = false;
+bool connected = false, joystick = false, heldG = false;
 bool centered = false, heard = false;
 uint32_t lastTx = 0, lastDraw = 0, sessionId = 0, counter = 0, lastAck = 0;
 int16_t xy[2]{};
 Guide guide;
+StopGate gate;
+M5Canvas screen(&M5.Display);
+bool buffered = false;
 Feedback feedback{};
 QueueHandle_t replies;
 char line[48];
@@ -27,7 +31,7 @@ bool linked(uint32_t now) { return heard && now-lastAck < Timeout; }
 
 Cmd keyCommand() {
   auto &kb = M5Cardputer.Keyboard;
-  if (kb.isKeyPressed(' ') || kb.isKeyPressed('x')) return Cmd::Stop;
+  if (kb.isKeyPressed(' ') || kb.isKeyPressed('x') || kb.isKeyPressed('X')) return Cmd::Stop;
   if (kb.isPressed() != 1) return Cmd::Idle;
   if (kb.isKeyPressed('w')) return Cmd::Forward;
   if (kb.isKeyPressed('s')) return Cmd::Back;
@@ -52,7 +56,7 @@ Cmd controls() {
 
 void stopPad() {
   guide.cancel();
-  halted = true;
+  gate.stop();
   centered = false;
 }
 
@@ -73,30 +77,75 @@ void usb(uint32_t now, Cmd manual) {
       stopPad();
       Serial.println("PAD stopped");
     } else if (!strcmp(line,"status")) {
-      Serial.printf("PAD v=1 radio=%d joy=%d x=%d y=%d input=%s stop=%d guide=%d link=%d base=%d motors=%d remote=%d output=%s ticket=%08lx\n",
-          connected,joystick,-int(xy[0]),int(xy[1]),name(manual),halted,guide.enabled,live,
+      Serial.printf("PAD v=1 radio=%d joy=%d x=%d y=%d input=%s stop=%d lock_ack=%d guide=%d link=%d base=%d motors=%d remote=%d output=%s ticket=%08lx\n",
+          connected,joystick,-int(xy[0]),int(xy[1]),name(manual),gate.latched,gate.latched && gate.confirmed,guide.enabled,live,
           live && feedback.base,live && feedback.motors,live && feedback.mode==Mode::Remote,
           live ? name(feedback.output) : "unknown",(unsigned long)guide.offer(now,esp_random()));
     } else if (!strncmp(line,"step ",5)) {
       if (live && feedback.mode==Mode::Remote && feedback.output==Cmd::Idle &&
-          !halted && manual==Cmd::Idle && guide.accept(line,now)) Serial.println("PAD accepted");
+          !gate.latched && manual==Cmd::Idle && guide.accept(line,now)) Serial.println("PAD accepted");
       else { stopPad(); Serial.println("PAD refused"); }
     }
   }
 }
 
-void displayState(Cmd c, uint32_t now) {
-  auto &lcd = M5.Display;
-  lcd.setCursor(0,0);
-  lcd.printf("BugC  %-13s\n", !connected ? "Radio error" : !linked(now) ? "No Stick" :
-             !feedback.motors ? "Preview" : !feedback.base ? "No base" :
-             feedback.mode==Mode::Locked ? "Locked" : feedback.mode==Mode::Auto ? "Auto" : "Ready");
-  lcd.printf("%-10s %-8s\n", joystick ? "Joystick2" : "Keys", guide.enabled ? "Guide" : "Manual");
-  lcd.printf("Input  %-12s\n", name(c));
-  lcd.printf("Stick  %-12s\n", !linked(now) ? "--" : feedback.mode==Mode::Locked ? "Locked" : name(feedback.output));
-  lcd.println("WASD move  QE spin");
-  lcd.println("G guide Space stop");
-  lcd.printf("%-19s\n", halted ? "R reset at neutral" : "Press stick to stop");
+void displayState(Cmd manual, uint32_t now) {
+  m5gfx::LovyanGFX &lcd = buffered ? static_cast<m5gfx::LovyanGFX&>(screen)
+                                 : static_cast<m5gfx::LovyanGFX&>(M5.Display);
+  const bool live = linked(now);
+  const bool ready = live && feedback.mode == Mode::Remote && !gate.latched;
+  const char *title, *hint, *extra;
+  if (!connected || !live) {
+    title = "NO LINK";
+    hint = "Stick の電源を確認";
+    extra = "BugPilot を起動";
+  } else if (!feedback.base) {
+    title = "NO BASE";
+    hint = "台座の電源と接続を確認";
+    extra = "Stick の差し込みを確認";
+  } else if (gate.latched && (!gate.confirmed || manual != Cmd::Idle)) {
+    title = "STOP";
+    hint = "スティックを中央に戻す";
+    extra = "キーとボタンを離す";
+  } else if (feedback.mode == Mode::Locked || gate.latched) {
+    title = "LOCKED";
+    hint = manual == Cmd::Idle ? "Stick で Remote を確認" : "スティックを中央に戻す";
+    extra = "Stick の A を 1 秒長押し";
+  } else if (feedback.mode == Mode::Auto) {
+    title = "AUTO";
+    hint = "本体の B で停止";
+    extra = "自動テスト中";
+  } else {
+    title = feedback.motors ? (guide.enabled ? "GUIDE" : "READY") : "PREVIEW";
+    hint = !feedback.motors ? "確認版：モーター無効" :
+           guide.enabled ? "PC からの誘導中" :
+           manual != Cmd::Idle && feedback.output == Cmd::Idle ? "中央に戻して次の操作" :
+           "前後左右に倒して移動";
+    extra = "押し込みか本体 B で停止";
+  }
+  lcd.fillScreen(TFT_BLACK);
+  lcd.setTextWrap(false);
+  lcd.setFont(&fonts::Font0);
+  lcd.setTextSize(3);
+  lcd.setTextColor(ready ? 0x5f70 : live && feedback.base ? 0x6e9f : 0xfba0);
+  lcd.setCursor(6,5);
+  lcd.print(title);
+  lcd.setTextColor(TFT_WHITE);
+  lcd.setTextSize(2);
+  lcd.setCursor(7,39);
+  lcd.printf("Input  %s", name(manual));
+  lcd.setCursor(7,59);
+  lcd.printf("Stick  %s", !live ? "--" : feedback.mode==Mode::Locked ? "locked" : name(feedback.output));
+  lcd.drawFastHLine(6,81,228,0x528a);
+  lcd.setTextSize(1);
+  lcd.setFont(&fonts::lgfxJapanGothic_16);
+  lcd.setCursor(154,8);
+  lcd.print(RobotName);
+  lcd.setCursor(6,88);
+  lcd.print(hint);
+  lcd.setCursor(6,110);
+  lcd.print(extra);
+  if (buffered) screen.pushSprite(0,0);
 }
 }
 
@@ -108,6 +157,8 @@ void setup() {
   M5.Display.setRotation(1);
   M5.Display.setTextSize(2);
   M5.Display.setTextColor(TFT_WHITE,TFT_BLACK);
+  screen.setColorDepth(8);
+  buffered = screen.createSprite(240,135) != nullptr;
   M5.Ex_I2C.begin(I2C_NUM_0,2,1);
   delay(100);
   joystick = M5.Ex_I2C.scanID(0x63,100000);
@@ -132,25 +183,27 @@ void loop() {
   const bool g = kb.isPressed()==1 && kb.isKeyPressed('g');
   if (manual == Cmd::Stop || (guide.enabled && (!linked(now) ||
       feedback.mode!=Mode::Remote || manual!=Cmd::Idle || (kb.isPressed() && !g)))) stopPad();
+  const bool reset = kb.isPressed()==1 && (kb.isKeyPressed('r') || kb.isKeyPressed('R'));
+  gate.observe(feedback, linked(now), manual == Cmd::Idle, reset);
   if (manual == Cmd::Idle) {
     centered = true;
-    if (kb.isKeyPressed('r') && kb.isPressed()==1) halted = false;
-    if (g && !heldG && !halted && linked(now) && feedback.mode==Mode::Remote) {
+    if (g && !heldG && !gate.latched && linked(now) && feedback.mode==Mode::Remote) {
       if (guide.enabled) stopPad();
       else guide.enabled = true;
     }
   }
   heldG = g;
   usb(now,manual);
-  Cmd cmd = halted || !centered ? Cmd::Stop : guide.enabled ? guide.command(now) : manual;
+  const Cmd requested = !centered ? Cmd::Stop : guide.enabled ? guide.command(now) : manual;
   if (connected && now-lastTx >= Period) {
     lastTx = now;
+    const Cmd cmd = gate.outgoing(requested, counter + 1);
     const Packet p{Tag,sessionId,++counter,cmd,{}};
     esp_now_send(Stick,reinterpret_cast<const uint8_t*>(&p),sizeof(p));
   }
   if (now-lastDraw >= 120) {
     lastDraw = now;
-    displayState(cmd,now);
+    displayState(manual,now);
   }
   delay(5);
 }

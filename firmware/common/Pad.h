@@ -4,6 +4,50 @@
 #include <string.h>
 
 namespace bug {
+// STOP must be acknowledged by a locked receiver before neutral can be sent.
+// Only the Stick's physical A button can subsequently put it in Remote.
+class StopGate {
+  uint32_t firstStop = 0, firstIdle = 0;
+  bool sentStop = false, sentIdle = false;
+  static bool atOrAfter(uint32_t n, uint32_t start) {
+    return n - start < 0x80000000u;
+  }
+ public:
+  bool latched = false, confirmed = false;
+  void stop() {
+    latched = true;
+    sentStop = sentIdle = confirmed = false;
+  }
+  void observe(const Feedback &f, bool live, bool neutral, bool reset) {
+    if (!latched) return;
+    if (!live || !neutral) {
+      stop();
+      return;
+    }
+    if (f.mode == Mode::Locked && f.output == Cmd::Idle &&
+        sentStop && atOrAfter(f.number, firstStop)) {
+      confirmed = true;
+      if (reset) latched = false;
+    } else if (f.mode == Mode::Remote && f.output == Cmd::Idle &&
+               confirmed && sentIdle && atOrAfter(f.number, firstIdle)) {
+      latched = false;
+    } else if (f.mode != Mode::Locked && (confirmed || f.mode == Mode::Auto)) {
+      stop();
+    }
+  }
+  Cmd outgoing(Cmd requested, uint32_t number) {
+    if (!latched) return requested;
+    if (confirmed && requested == Cmd::Idle) {
+      if (!sentIdle) firstIdle = number;
+      sentIdle = true;
+      return Cmd::Idle;
+    }
+    if (!sentStop) firstStop = number;
+    sentStop = true;
+    return Cmd::Stop;
+  }
+};
+
 // A ticket authorizes at most one short step, only while the pad is in Guide.
 class Guide {
   uint32_t ticket = 0, issued = 0, started = 0;

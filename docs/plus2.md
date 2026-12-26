@@ -1,30 +1,32 @@
-# BugC2 と StickC Plus2 で走る
+# うりぼっとを BugC2 と StickC Plus2 で動かす
 
-[BugC2 K033-C](https://docs.m5stack.com/en/app/BugC2) に付属する [StickC Plus2](https://docs.m5stack.com/en/core/StickC-Plus2) と Cardputer ADV の組み合わせです。手動操縦は 2 台の間で直接通信します。PC、CoreS3、Wi-Fi ルーターは不要です。
+[BugC2 K033-C](https://docs.m5stack.com/en/app/BugC2) に付属する [StickC Plus2](https://docs.m5stack.com/en/core/StickC-Plus2) と Cardputer ADV の組み合わせです。手動操縦は 2 台の間で直接通信します。PC、CoreS3、Wi-Fi ルーターは不要です。[PC のブラウザで操縦](pc.md)する場合は Cardputer を USB でつなぎます。
 
 ## 最初の操作
 
 初回は電源を切れる位置で機体を浮かせ、脚が手や床に触れないようにします。バネの透明な保護フィルムは付けたままにします。
 
 1. Joystick2 を Cardputer の Grove に挿して起動し、Stick と台座の電源を入れます。
-2. スティックを中央に戻して Cardputer で **R** を押します。Stick に **Remote** と **Pad OK** が出ていることを確認します。Auto と出たら A を短く押して Remote に戻します。
+2. スティックを中央に戻し、キーとボタンを離します。Cardputer に **LOCKED** が出たら Stick に **Remote** と **Pad OK** が出ていることを確認します。Auto と出たら A を短く押して Remote に戻します。
 3. Stick の前面の **A を 1 秒長押し**します。READY になったらジョイスティックを倒します。1 回で最長 0.25 秒動きます。次の入力の前に一度中央に戻します。
 4. **Stick の側面の B** で停止します。Cardputer のスティック押し込み、Space、X でも停止します。再開は手順 2 からです。
 
 台座への配線が外れると、モーターに停止を伝えられない場合があります。止まらないときは台座の電源を切ってください。Auto は 1 回の前進と旋回の試験です。障害物検知を使う場合は [固定カメラと目印による誘導](control.md) が別途必要です。
 
-| Stick 表示 | 確認すること |
+| Stick または Cardputer の表示 | 確認すること |
 | --- | --- |
 | NO BASE | 台座の電源、差し込み、充電。I²C の 0x38 が応答していません。 |
 | NO PAD | Cardputer で ControlPad が動いているか、同じペアでビルドしたか確認します。 |
-| STOP | Cardputer で中央に戻して R を押します。 |
+| STOP | スティックとキーを離します。Stick から停止の返信が届くと LOCKED に変わります。 |
 | LOCKED | 走行許可を待っています。Remote と Pad OK を確認して A を長押しします。 |
 | PREVIEW | モーターへの出力は無効です。 |
 | 数字と V | 台座の電圧の概算です。Stick 本体の電池とは別です。 |
 
+押し込みは緊急停止です。停止後は Stick がロックと出力ゼロを返したときだけ Cardputer が中立を送ります。中央に戻すだけでは走り出しません。前面の A を長押しすると操作を再開できます。従来の R キーで送信側の停止を解除する操作も使えます。Stick 側の A はどちらの場合も必要です。
+
 ## 入力と受信の切り分け
 
-`task guide:setup` を済ませた PC で Cardputer のみ USB 接続し、`task pad:status -- --seconds 30` を実行します。Stick の USB ポートは開きません。PC 誘導と同時には使えません。入力と Stick 出力が別々に出るので、スティックの向き、停止ロック、無線の返信を確認できます。出力は Stick が指示した方向で、実際の移動量は測っていません。
+`task guide:setup` を済ませた PC で Cardputer のみ USB 接続し、`task pad:status -- --seconds 30` を実行します。Stick の USB ポートは開きません。PC の操作画面を閉じて 3 秒待ち、誘導ツールも終了させてから実行します。入力と Stick 出力が別々に出るので、スティックの向き、停止ロック、無線の返信を確認できます。出力は Stick が指示した方向で、実際の移動量は測っていません。
 
 ## 時計との切り替え
 

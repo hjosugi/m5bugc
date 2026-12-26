@@ -69,6 +69,11 @@ tasks:
     cmds:
       - ./scripts/radio-build.sh motors
 
+  pad:build:
+    desc: Cardputer ADV の操縦用アプリだけをビルド
+    cmds:
+      - ./scripts/radio-build.sh pad
+
   pad:install:run:
     desc: "実行: 登録済み Cardputer ADV の nemo32 を ControlPad に更新"
     cmds:
@@ -96,6 +101,11 @@ tasks:
     cmds:
       - .local/guide-venv/bin/python -m unittest discover -s guide
       - .local/guide-venv/bin/python guide/verify.py --tags --mcp
+
+  pc:
+    desc: この PC のブラウザでうりぼっとを操縦する（http://127.0.0.1:8765/）
+    cmds:
+      - .local/guide-venv/bin/python guide/console.py
 
   guide:usb:
     desc: CoreS3 と Cardputer を登録情報で選びローカル接続（カメラなしでは移動不可）

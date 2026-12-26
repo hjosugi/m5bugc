@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 #include "Drive.h"
 #include "Radio.h"
+#include "Robot.h"
 
 namespace {
 using namespace bug;
@@ -134,18 +135,21 @@ void displayState(uint32_t now) {
   const char *headline = !online ? "NO BASE" : stop ? "STOP" :
       !locked ? (drive.output==Cmd::Idle ? "READY" : name(drive.output)) :
       !autoSelected && !rx ? "NO PAD" : "LOCKED";
-  const char *hint = !online ? "Check base power" :
-      stop ? "Center + R on pad" :
-      !locked ? "B to stop" :
-      !autoSelected && !rx ? "Check Cardputer" :
-      rx && !drive.ready(now) ? "Center joystick" :
-      autoSelected ? "Hold A: test run" : "Hold A: drive";
+  const char *hint = !online ? "台座の電源と接続を確認" :
+      stop ? "スティックとキーを離す" :
+      !locked ? "側面の B で停止" :
+      !autoSelected && !rx ? "Cardputer を確認" :
+      rx && !drive.ready(now) ? "スティックを中央に戻す" :
+      autoSelected ? "A 短押しで手動に戻る" : "前面の A を 1 秒長押し";
   lcd.fillScreen(TFT_BLACK);
   lcd.setTextWrap(false);
   lcd.setTextColor(TFT_WHITE,TFT_BLACK);
-  lcd.setTextSize(2);
+  lcd.setTextSize(1);
+  lcd.setFont(&fonts::lgfxJapanGothic_16);
   lcd.setCursor(7,5);
-  lcd.printf("%s",MotorEnable ? "BugC2" : "PREVIEW");
+  lcd.print(MotorEnable ? RobotName : "確認版・出力なし");
+  lcd.setFont(&fonts::Font0);
+  lcd.setTextSize(2);
   lcd.setCursor(150,5);
   if (baseMv) lcd.printf("%d.%02d V",baseMv/1000,(baseMv%1000)/10);
   else lcd.print("--.-- V");
@@ -160,6 +164,8 @@ void displayState(uint32_t now) {
   lcd.printf("%s  %s",autoSelected ? "Auto" : "Remote",
              !linked ? "RF error" : rx ? "Pad OK" : "No link");
   lcd.drawFastHLine(6,96,228,0x528a);
+  lcd.setTextSize(1);
+  lcd.setFont(&fonts::lgfxJapanGothic_16);
   lcd.setCursor(7,107);
   lcd.print(hint);
   if (buffered) screen.pushSprite(0,0);

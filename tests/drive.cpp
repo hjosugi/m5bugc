@@ -5,7 +5,73 @@
 #include <cstdio>
 using namespace bug;
 static Packet pkt(uint32_t n,Cmd c,uint32_t s=77) { return {Tag,s,n,c,{}}; }
+void testStopGate() {
+  StopGate gate;
+  Drive receiver;
+  Feedback ack{Tag,77,8,Mode::Locked,Cmd::Idle,1,1};
+  receiver.input(pkt(8, Cmd::Idle),0,0);
+  receiver.arm(false,1);
+  assert(receiver.mode == Mode::Remote);
+  gate.stop();
+  gate.observe(ack,true,true,true);
+  assert(gate.latched && !gate.confirmed);
+  assert(gate.outgoing(Cmd::Idle,9)==Cmd::Stop);
+  // An old locked reply cannot acknowledge our new stop.
+  gate.observe(ack,true,true,true);
+  assert(!gate.confirmed && gate.latched);
+  receiver.input(pkt(9,Cmd::Stop),50,50);
+  assert(receiver.mode == Mode::Locked);
+  ack.number=9;
+  gate.observe(ack,true,true,false);
+  assert(gate.latched && gate.confirmed);
+  for (uint32_t n=10; n<32; ++n) {
+    Cmd command=gate.outgoing(Cmd::Idle,n);
+    assert(command==Cmd::Idle);
+    receiver.input(pkt(n,command),50*n,50*n);
+    assert(receiver.mode == Mode::Locked && receiver.output==Cmd::Idle);
+    ack.number=n;
+    gate.observe(ack,true,true,false);
+  }
+  assert(gate.latched);
+  // A deliberate physical A hold is required before any drive command.
+  receiver.arm(false,1551);
+  ack.mode=receiver.mode;
+  gate.observe(ack,true,true,false);
+  assert(ack.mode==Mode::Remote && !gate.latched);
+  receiver.input(pkt(32,gate.outgoing(Cmd::Right,32)),1600,1600);
+  assert(receiver.output==Cmd::Right);
+  receiver.tick(1800);
+  assert(receiver.mode==Mode::Locked && receiver.output==Cmd::Idle);
+  gate.stop();
+  assert(gate.outgoing(Cmd::Idle,33)==Cmd::Stop);
+  ack.mode=Mode::Locked;
+  ack.number=33;
+  gate.observe(ack,true,true,false);
+  assert(gate.confirmed);
+  gate.observe(ack,false,true,true);
+  assert(!gate.confirmed && gate.latched);
+  assert(gate.outgoing(Cmd::Left,34)==Cmd::Stop);
+  gate.observe(ack,true,false,false);
+  assert(gate.outgoing(Cmd::Forward,35)==Cmd::Stop);
+  ack.number=35;
+  gate.observe(ack,true,true,true);
+  assert(!gate.latched);
+  gate.stop();
+  assert(gate.outgoing(Cmd::Idle,0xffffffff)==Cmd::Stop);
+  ack.number=0;
+  gate.observe(ack,true,true,false);
+  assert(gate.confirmed);
+  assert(gate.outgoing(Cmd::Idle,1)==Cmd::Idle);
+  gate.stop();
+  assert(gate.outgoing(Cmd::Idle,2)==Cmd::Stop);
+  ack.mode=Mode::Remote;
+  ack.number=1;
+  gate.observe(ack,true,true,false);
+  assert(gate.latched && !gate.confirmed);
+}
+
 int main() {
+  testStopGate();
   Guide guide;
   assert(!guide.offer(10,2));
   guide.enabled = true;

@@ -1,6 +1,6 @@
-# Cardputer で BugC を操作する
+# Cardputer でうりぼっとを操作する
 
-[K033-C の StickC Plus2 の導入手順](plus2.md)
+[K033-C の StickC Plus2 の導入手順](plus2.md) ／ [PC 操縦席の使い方](pc.md)
 
 Cardputer ADV が指示を送り、Stick が BugC に I²C でモーター出力を書きます。CoreS3 は手元で音声指示を受けます。声で呼び寄せる場合は PC、固定カメラと目印も使います。
 
@@ -13,11 +13,11 @@ Cardputer ADV が指示を送り、Stick が BugC に I²C でモーター出力
 | Stick | 起動時はロック。A を短く押すと Remote と Auto が切り替わります。 |
 | Remote | Cardputer を中央に戻し、Stick の A を 1 秒長押しします。 |
 | Cardputer | Joystick2 または W/A/S/D で前後左右、Q/E で旋回します。一度中央に戻すと次の入力を受け付けます。 |
-| Cardputer の停止 | スティック押し込み、Space、X のいずれか。解除は中央で R、そのあと Stick の A を再び長押しします。 |
+| Cardputer の停止 | スティック押し込み、Space、X のいずれか。中央に戻して停止の返信を待ち、Stick の Remote で A を再び 1 秒長押しします。 |
 | Auto | A を 1 秒長押しすると、前進 250 ms、停止 350 ms、旋回 250 ms のあとロックします。障害物検知は使いません。 |
 | 誘導 | Remote 中に G で PC の指示を許可します。G を再度押すか手動入力をすると停止します。 |
 
-Joystick2 の X は取り付け方向に合わせて符号を反転します。Y とキーボードはそのままです。電源投入前に Grove に挿してください。手動は 1 回最大 250 ms、Remote の受信途絶は 200 ms でロックします。Cardputer の No Stick は返信なし、No base は Stick が台座を検出できない状態です。Preview はモーター出力を無効にしています。
+Joystick2 の X は取り付け方向に合わせて符号を反転します。Y とキーボードはそのままです。電源投入前に Grove に挿してください。手動は 1 回最大 250 ms、Remote の受信途絶は 200 ms でロックします。Cardputer の NO LINK は返信なし、NO BASE は Stick が台座を検出できない状態です。Preview はモーター出力を無効にしています。
 
 ## 4 MiB 版 StickC Plus のビルドと書き込み
 
@@ -37,6 +37,8 @@ task pilot:setup:run
 
 ## PC と CoreS3 の接続
 
+誘導ツールは Cardputer の USB を専有します。PC 操縦席を開いている場合は閉じて 3 秒待ちます。
+
 CoreS3 は隣の m5cores3 のビルド済みメニューと Muse SDK 09963075 が前提です。`./scripts/core-build.sh` は [追加命令のパッチ](../firmware/CoreS3/bugc.patch) を SDK に一時適用し、アプリを検査したあとソースを元に戻します。再書き込み時は m5cores3 のアプリ更新用ツールを使います。更新後は本体のメニューで Muse を起動します。音声の利用にはスマホでのペアリングが必要です。
 
 ```sh
@@ -49,7 +51,7 @@ task guide:usb
 
 ```sh
 .local/guide-venv/bin/python guide/request.py status
-.local/guide-venv/bin/python guide/request.py 止まって
+.local/guide-venv/bin/python guide/request.py うりぼっと、止まって
 HERMES_HOME="$PWD/.local/hermes" hermes mcp test bugc
 ```
 

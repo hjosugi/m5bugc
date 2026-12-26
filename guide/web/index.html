@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>うりぼっと｜操縦席</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>うりぼっと</h1>
+    <span id="usb">USB を確認中</span>
+  </header>
+  <div class="console">
+    <section class="monitor" aria-label="機体の状態">
+      <div class="signal" role="status">
+        <h2 id="mode">接続を確認中</h2>
+        <p id="help">Cardputer の USB を接続してください。</p>
+      </div>
+      <svg viewBox="0 0 320 196" aria-hidden="true" class="boar">
+        <defs>
+          <g id="legs" stroke="#102137" stroke-linejoin="round" stroke-width="5">
+            <path d="M61 102L37 142l-9-5 20-48" fill="#91b4c9"/>
+            <path d="M32 128l13 8-10 16-16-8Z" fill="#f6faff"/>
+            <path d="M90 110L65 163l-15-8 19-52Z" fill="#92b7ca"/>
+            <path d="M71 109l23 11-11 21-24-11Z" fill="#ffac32"/>
+            <path d="M49 149l21 10-11 20-20-9Z" fill="#f6faff"/>
+            <path d="M39 169l20 10" stroke="#ffac32"/>
+          </g>
+        </defs>
+        <ellipse cx="160" cy="176" rx="138" ry="9" fill="#11243e"/>
+        <use href="#legs"/><use href="#legs" transform="translate(320) scale(-1 1)"/>
+        <g stroke="#102137" stroke-width="5" stroke-linejoin="round">
+          <rect x="43" y="81" width="234" height="43" rx="13" fill="#769bb4"/>
+          <rect x="35" y="78" width="250" height="31" rx="12" fill="#eff7fb"/>
+          <path d="M78 61Q55 49 65 13Q97 9 113 39M242 61Q265 49 255 13Q223 9 207 39" fill="#ffaa32"/>
+          <rect x="67" y="32" width="186" height="101" rx="39" fill="#ffaa32"/>
+          <rect x="81" y="48" width="158" height="72" rx="29" fill="#102137"/>
+          <path d="M130 34l7 13m23-13v13m30-13l-7 13" stroke="#fff2c7" stroke-width="9"/>
+          <path d="M99 106q-10 28 26 23M221 106q10 28-26 23" fill="#fff"/>
+          <rect x="129" y="91" width="62" height="39" rx="19" fill="#ffd888"/>
+        </g>
+        <path d="M149 107v7m22-7v7" stroke="#102137" stroke-width="7" stroke-linecap="round"/>
+        <path class="eyes" d="M113 76v10m94-10v10" stroke-width="11" stroke-linecap="round"/>
+      </svg>
+      <dl>
+        <div><dt>Stick 無線</dt><dd id="link">—</dd></div>
+        <div><dt>BugC2 台座</dt><dd id="base">—</dd></div>
+        <div><dt>Stick 出力</dt><dd id="output">—</dd></div>
+      </dl>
+    </section>
+    <section class="deck" aria-labelledby="controls">
+      <h2 id="controls">PC 操作</h2>
+      <p>1 回押すと 0.12 秒の指令を送ります。</p>
+      <div class="pad">
+        <button data-cmd="spin-q" disabled><span>旋回 ＋</span><kbd>Q</kbd></button>
+        <button data-cmd="forward" disabled><span>前進</span><kbd>W</kbd></button>
+        <button data-cmd="spin-e" disabled><span>旋回 −</span><kbd>E</kbd></button>
+        <button data-cmd="left" disabled><span>左へ</span><kbd>A</kbd></button>
+        <button data-cmd="stop"><span>停止</span><kbd>Space</kbd></button>
+        <button data-cmd="right" disabled><span>右へ</span><kbd>D</kbd></button>
+        <button data-cmd="back" disabled><span>後退</span><kbd>S</kbd></button>
+      </div>
+      <p id="result" role="status">矢印キーでも前後左右に動かせます。</p>
+    </section>
+  </div>
+  <footer>本体で止めるには <strong>Stick 側面の B</strong> を押してください。初回は機体を浮かせ、脚から手を離してください。</footer>
+</main>
+</body>
+</html>

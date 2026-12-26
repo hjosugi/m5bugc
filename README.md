@@ -1,8 +1,8 @@
-# m5bugc
+# うりぼっと（m5bugc）
 
 M5StickC 系と BugC / BugC2 のためのファームウェアと USB ツールです。
 
-**BugC2 キット K033-C の StickC Plus2 は [専用の手順](docs/plus2.md) から始めてください。** Cardputer ADV と Joystick2 で直接操縦できます。音声誘導は [PC と CoreS3 の接続](docs/control.md) を参照してください。
+**BugC2 キット K033-C の StickC Plus2 は [専用の手順](docs/plus2.md) から始めてください。** Cardputer ADV と Joystick2 で直接操縦できます。PC からは [ブラウザの操縦席](docs/pc.md) を使えます。音声誘導は [PC と CoreS3 の接続](docs/control.md) を参照してください。
 
 以下の BugChecker 手順は 4 MiB の StickC / StickC Plus 用です。
 

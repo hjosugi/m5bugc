@@ -2,7 +2,9 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-mode=${1:-preview}
+target=${1:-preview}
+mode=$target
+if [[ $target == pad ]]; then mode=preview; fi
 case "$mode" in
   preview | motors | plus2-preview | plus2-motors) ;;
   *) exit 2 ;;
@@ -55,7 +57,7 @@ case "$mode" in
     compile_board ControlPad m5stack:esp32:m5stack_cardputer:PartitionScheme=default_8MB
     ;;
 esac
-case "$mode" in
+case "$target" in
   plus2-*)
     # Keep the two 0x140000-byte app slots found on the K033-C.
     compile_board BugPilot m5stack:esp32:m5stack_stickc_plus2:PartitionScheme=default

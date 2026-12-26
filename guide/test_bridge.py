@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from bridge import Controller, pad_state
+from request import resolve
 from tags import cv2, np, family
 from tracking import decide
 
@@ -35,6 +36,13 @@ class Pad:
 
 
 class GuideTest(unittest.TestCase):
+    def test_robot_name(self):
+        self.assertEqual(resolve("うりぼっと、こっちに来て"), "come")
+        self.assertEqual(resolve("うりぼっと、止まって"), "stop")
+        for invalid in ("うりぼっと", "うりぼっと、", "うりぼっと、前進"):
+            with self.assertRaises(ValueError):
+                resolve(invalid)
+
     def test_directions(self):
         for i, cmd in enumerate("FRBL"):
             frame, empty = scene(i)

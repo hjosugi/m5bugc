@@ -14,8 +14,10 @@ def describe(p):
         label = "台座の応答なし"
     elif p["motors"] != "1":
         label = "確認版"
+    elif p.get("lock_ack") == "1":
+        label = "停止確認済み。Stick の Remote で A を 1 秒長押し"
     elif p["stop"] == "1":
-        label = "停止中。中央に戻して R"
+        label = "停止中。スティックとキーを離してください" if "lock_ack" in p else "停止中。中央に戻して R"
     elif p["remote"] == "1":
         label = "遠隔操作中"
     else:
