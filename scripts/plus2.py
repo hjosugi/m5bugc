@@ -23,6 +23,8 @@ FLASH, SECTOR = 0x800000, 4096
 TABLE, OTA, SELECT = 0x8000, 0xE000, 0xF000
 CLOCK, PILOT, SIZE = 0x10000, 0x150000, 0x140000
 END = PILOT + SIZE
+# Tested WristClock build for StickC Plus2 (m5stick d16cd81).
+UPDATED_CLOCK_SHA256 = "c4828edb99c1f03a44f95a1532e62ce8118eb59ace9d24fe235600f257043ab7"
 LAYOUT = [
     (1, 2, 0x9000, 0x5000), (1, 0, OTA, 8192),
     (0, 16, CLOCK, SIZE), (0, 17, PILOT, SIZE),
@@ -142,7 +144,17 @@ def install(mode):
         match = re.search(r"constexpr bool MotorEnable = (true|false);", settings)
         require(match and (match.group(1) == "true") == (mode == "motors"), "出力モードを確認してください")
         require(len(table) == 0xC00 and table == data[TABLE:TABLE+len(table)], "ビルドと本体の区画表が違います")
+    # Keep the original recovery image immutable. Accept exactly one tested
+    # alternative OTA0, including the unchanged tail of this unit's slot.
+    updated = LOCAL / "plus2" / "WristClock-StickC-Plus2.bin"
     with loader(identity) as (chip, _):
+        if updated.is_file() and not matches(chip, CLOCK, data[CLOCK:PILOT]):
+            clock = updated.read_bytes()
+            require(0 < len(clock) <= SIZE and digest(clock) == UPDATED_CLOCK_SHA256,
+                    "新版の時計アプリが一致しません")
+            slot = clock.ljust((len(clock) + SECTOR - 1) // SECTOR * SECTOR, b"\xff")
+            data = data[:CLOCK] + slot + data[CLOCK + len(slot):]
+
         def put(address, payload):
             require((address == PILOT and payload is app) or
                     (address == SELECT and payload in (unused, second)), "書き込み範囲が不正です")
